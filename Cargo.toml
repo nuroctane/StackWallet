@@ -13,6 +13,8 @@ default-members = ["crates/stackwallet-core", "crates/stackwallet-cli"]
 [workspace.package]
 version = "0.0.1"
 edition = "2021"
+# Tauri 2.2.0 raised its MSRV to 1.92; the desktop shell tracks it.
+rust-version = "1.92"
 license = "MIT"
 repository = "https://github.com/nuroctane/StackWallet"
 
