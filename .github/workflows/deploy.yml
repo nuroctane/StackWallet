@@ -19,14 +19,18 @@ permissions:
   contents: read
   deployments: write
   issues: write
+  id-token: write
+  attestations: write
 
 jobs:
   ship:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
       SITE_NAME: StackWallet
       SITE_URL: https://stackwallet.civetadeicollegium.workers.dev
+      CC_wasm32_unknown_unknown: clang-18
+      AR_wasm32_unknown_unknown: llvm-ar-18
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -49,9 +53,7 @@ jobs:
 
       - name: Setup Rust (wasm core)
         if: steps.cf.outputs.has_token == 'true'
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-unknown-unknown
+        run: rustc --version
 
       - name: Rust cache
         if: steps.cf.outputs.has_token == 'true'
@@ -71,7 +73,7 @@ jobs:
         if: steps.cf.outputs.has_token == 'true'
         uses: actions/setup-node@v4
         with:
-          node-version: 24
+          node-version-file: .node-version
           cache: pnpm
 
       - name: Install
@@ -81,6 +83,21 @@ jobs:
       - name: Build web
         if: steps.cf.outputs.has_token == 'true'
         run: pnpm --filter @stackwallet/web build
+
+      - name: Verify reproducibility and write release checksums
+        run: bash scripts/check-web-reproducibility.sh
+
+      - name: Attest the release checksums
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-path: apps/web/dist/SHA256SUMS
+
+      - name: Upload verified release assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: stackwallet-web-release
+          path: apps/web/dist/
+          if-no-files-found: error
 
       - name: Deploy
         if: steps.cf.outputs.has_token == 'true'

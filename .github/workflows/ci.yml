@@ -15,9 +15,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-unknown-unknown
+      - run: rustc --version
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --exclude stackwallet-tauri --all-targets -- -D warnings
@@ -26,12 +24,13 @@ jobs:
 
   web:
     name: TypeScript (packages, web)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    env:
+      CC_wasm32_unknown_unknown: clang-18
+      AR_wasm32_unknown_unknown: llvm-ar-18
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-unknown-unknown
+      - run: rustc --version
       - uses: Swatinem/rust-cache@v2
       - uses: taiki-e/install-action@v2
         with:
@@ -39,7 +38,7 @@ jobs:
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 24
+          node-version-file: .node-version
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm format:check
@@ -49,7 +48,7 @@ jobs:
       - run: pnpm --filter @stackwallet/web build:wasm
       - run: pnpm test
       - run: pnpm --filter @stackwallet/web build:web
-      - run: test -f apps/web/dist/wasm/stackwallet_wasm_bg.wasm
+      - run: bash scripts/check-web-reproducibility.sh
       - uses: actions/upload-artifact@v4
         with:
           name: stackwallet-web
@@ -62,6 +61,6 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - run: rustc --version
       - uses: Swatinem/rust-cache@v2
       - run: cargo check -p stackwallet-tauri

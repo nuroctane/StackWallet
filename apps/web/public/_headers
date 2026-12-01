@@ -25,3 +25,6 @@
 
 /index.html
   Cache-Control: no-store
+
+/SHA256SUMS
+  Cache-Control: no-store
