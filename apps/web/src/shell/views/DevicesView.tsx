@@ -255,7 +255,7 @@ function HandoffCode({ text, qrLabel }: { text: string; qrLabel: string }) {
           too long for a QR code; copy it instead
         </div>
       ) : (
-        <QrCode text={text} className="w-[min(100%,220px)]" />
+        <QrCode text={text} label={`${qrLabel} QR code`} className="w-[min(100%,220px)]" />
       )}
       <div className="flex min-w-0 flex-col gap-2">
         <span className="text-[11px] text-faint">{qrLabel}</span>
@@ -974,7 +974,7 @@ function OfferPreview({
       </dl>
       {showQr && !expired && (
         <div className="flex justify-center">
-          <QrCode text={text} className="w-[min(100%,260px)]" />
+          <QrCode text={text} label="Pairing offer QR code" className="w-[min(100%,260px)]" />
         </div>
       )}
       <div className="flex flex-col gap-1 border-t border-edge pt-3">

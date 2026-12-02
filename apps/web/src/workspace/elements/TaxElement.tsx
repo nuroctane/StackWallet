@@ -26,8 +26,10 @@ import {
   SCOPE_TAG_TEXT,
   SCOPE_TAGS,
   TERM_LABEL,
+  taxYearChoices,
   taxYearLabel,
   taxYearOf,
+  uniqueScopeAccounts,
   units,
   type AssetInfo,
   type CsvPreset,
@@ -310,7 +312,6 @@ function EventCard({ e, issues, ctx }: { e: TaxEvent; issues: readonly Issue[]; 
           </Select>
         </div>
       </div>
-      <p className="mt-1.5 text-[10px] leading-relaxed text-faint">{LABEL_HELP[e.label]}</p>
       {issues.length > 0 && (
         <ul className="mt-1.5 space-y-0.5 text-[11px] leading-relaxed">
           {issues.map((i, k) => (
@@ -324,16 +325,26 @@ function EventCard({ e, issues, ctx }: { e: TaxEvent; issues: readonly Issue[]; 
         <div className="mt-2 flex flex-wrap gap-2">
           <DecimalField
             label={`value ${FIAT_SYMBOL[fiat]} (overrides market)`}
-            value={o?.value}
-            placeholder={value ? formatMoney(value, fiat).replace(/[^\d.]/g, '') : 'enter value'}
+            value={o?.valueFiat === fiat ? o.value : undefined}
+            placeholder={
+              o?.value && o.valueFiat !== fiat
+                ? `${o.value} ${o.valueFiat?.toUpperCase() ?? '(currency unknown)'}`
+                : value
+                  ? formatMoney(value, fiat).replace(/[^\d.]/g, '')
+                  : 'enter value'
+            }
             onCommit={(v) => taxStore.review(e.id, { value: v })}
           />
           {needsBasis && (
             <>
               <DecimalField
                 label={`original cost ${FIAT_SYMBOL[fiat]}`}
-                value={o?.basis}
-                placeholder="what you paid"
+                value={o?.basisFiat === fiat ? o.basis : undefined}
+                placeholder={
+                  o?.basis && o.basisFiat !== fiat
+                    ? `${o.basis} ${o.basisFiat?.toUpperCase() ?? '(currency unknown)'}`
+                    : 'what you paid'
+                }
                 onCommit={(v) => taxStore.review(e.id, { basis: v })}
               />
               <label className="flex min-w-[8rem] flex-1 flex-col gap-1 text-[10px] text-faint">
@@ -400,10 +411,12 @@ export function TaxElement({ pane, setProps }: ElementBodyProps) {
   const { wallets, folders } = useMemo(() => scopeWallets(state, provenance), [state, provenance]);
   const resolved = useMemo(() => resolveScope(scope, wallets, folders), [scope, wallets, folders]);
   const includedIds = useMemo(() => new Set(resolved.included.map((w) => w.id)), [resolved]);
-  const accounts = useMemo(
+  const scopedAccounts = useMemo(
     () => scopeAccounts(state, registry, includedIds, settings.includeTestnets),
     [state, registry, includedIds, settings.includeTestnets],
   );
+  const accounts = useMemo(() => uniqueScopeAccounts(scopedAccounts), [scopedAccounts]);
+  const duplicateCount = scopedAccounts.length - accounts.length;
   const histories = useMemo(
     () =>
       accounts.flatMap((a) => {
@@ -471,7 +484,17 @@ export function TaxElement({ pane, setProps }: ElementBodyProps) {
   }, [report.issues]);
   const accountIssues = report.issues.filter((i) => !i.eventId);
   const blockers = report.issues.filter((i) => i.severity === 'blocker').length;
-  const attention = report.events.filter(
+  const blockerTab = report.issues.some((issue) => issue.severity === 'blocker' && issue.eventId)
+    ? 'review'
+    : accountIssues.some((issue) => issue.severity === 'blocker' && issue.accountId)
+      ? 'scope'
+      : 'rules';
+  const blockerAction = {
+    review: 'Review transactions',
+    scope: 'Review wallet history',
+    rules: 'Review tax settings',
+  }[blockerTab];
+  const attention = [...report.events, ...report.outsidePeriodReview].filter(
     (e) =>
       e.label !== 'spam' &&
       ((issuesByEvent.get(e.id) ?? []).some((i) => i.severity !== 'info') ||
@@ -482,7 +505,7 @@ export function TaxElement({ pane, setProps }: ElementBodyProps) {
       ? attention
       : reviewFilter === 'unreviewed'
         ? report.events.filter((e) => !e.reviewed)
-        : report.events.filter((e) => inPeriod(e.timestampMs));
+        : report.events;
   const spamCandidates = report.events.filter(
     (e) =>
       e.auto === 'receive' &&
@@ -493,13 +516,14 @@ export function TaxElement({ pane, setProps }: ElementBodyProps) {
   const unreviewedPeriod = report.events.filter((e) => !e.reviewed && inPeriod(e.timestampMs));
 
   const now = Date.now();
-  const firstYear = useMemo(() => {
-    const ts = report.events.map((e) => e.timestampMs).filter((t): t is number => t !== null);
-    return ts.length ? taxYearOf(j, Math.min(...ts)) : taxYearOf(j, now) - 3;
-  }, [report.events, j, now]);
   const lastYear = taxYearOf(j, now);
-  const years: number[] = [];
-  for (let y = lastYear; y >= Math.min(firstYear, settings.year); y--) years.push(y);
+  const years = useMemo(() => {
+    function* historyTimes() {
+      for (const history of histories)
+        for (const record of history.records) yield record.timestampMs;
+    }
+    return taxYearChoices(j, historyTimes(), settings.year, Date.now());
+  }, [histories, j, lastYear, settings.year]);
 
   const syncedCount = accounts.filter(
     (a) => tax.histories.get(a.accountId)?.key === historyKey(a),
@@ -596,11 +620,15 @@ export function TaxElement({ pane, setProps }: ElementBodyProps) {
         </div>
         <div className="mt-2.5 flex flex-wrap items-end gap-3">
           <div className="mr-1">
-            <div className="text-[10px] uppercase tracking-[0.1em] text-faint">ready</div>
+            <div className="text-[10px] uppercase tracking-[0.1em] text-faint">report status</div>
             <div
-              className={`text-[18px] leading-none tabular-nums ${report.readiness.score >= 1 ? 'text-ok' : 'text-ink'}`}
+              className={`text-[18px] leading-none tabular-nums ${blockers > 0 ? 'text-warm' : 'text-ink'}`}
             >
-              {pct(report.readiness.score)}
+              {blockers > 0
+                ? 'Draft'
+                : accounts.length === 0
+                  ? 'No accounts'
+                  : pct(report.readiness.score)}
             </div>
           </div>
           <Meter
@@ -652,34 +680,14 @@ export function TaxElement({ pane, setProps }: ElementBodyProps) {
           </p>
         )}
         {state.wallets.length === 0 ? (
-          <p className="text-faint">
-            Add or watch a wallet first; its public history becomes the books here.
-          </p>
+          <p className="text-faint">Add a wallet to start a tax report.</p>
         ) : tab === 'summary' ? (
           <>
             {syncedCount === 0 && (
-              <div className="mb-4 rounded-sw-sm border border-edge px-3 py-3 leading-relaxed text-muted">
-                <p className="text-ink">Build your {taxYearLabel(j, settings.year)} report.</p>
-                <ol className="mt-1.5 list-decimal space-y-0.5 pl-4 text-[11px]">
-                  <li>
-                    Pick the wallets in scope: watched, imported, exported, a directory, or by hand.
-                  </li>
-                  <li>
-                    Read their public history. Every lot since each wallet’s first transaction is
-                    rebuilt here.
-                  </li>
-                  <li>
-                    Review what the chain cannot tell: gifts, income, and transfers from exchanges.
-                  </li>
-                  <li>
-                    Export a workbook, a JSON report, or CSV for CoinTracker, Blockpit or Koinly.
-                  </li>
-                </ol>
-                <p className="mt-2 text-[10px] text-faint">
-                  Computed on this device. Reads send each address to its chain’s public indexer;
-                  price requests name coins only.
-                </p>
-              </div>
+              <p className="mb-3 text-[11px] text-muted">
+                Choose wallets in Scope, then read history. History reads share addresses with
+                public chain services.
+              </p>
             )}
             <div className="flex flex-wrap gap-2">
               <Stat
@@ -772,13 +780,6 @@ export function TaxElement({ pane, setProps }: ElementBodyProps) {
                 </ul>
               )}
             </Section>
-            <Section title={`${j.name} · ${METHOD_LABEL[settings.method]}`}>
-              <ul className="list-disc space-y-1 pl-4 text-[11px] leading-relaxed text-faint">
-                {j.notes.map((n) => (
-                  <li key={n}>{n}</li>
-                ))}
-              </ul>
-            </Section>
           </>
         ) : tab === 'review' ? (
           <>
@@ -790,47 +791,65 @@ export function TaxElement({ pane, setProps }: ElementBodyProps) {
               >
                 <option value="attention">Needs attention · {attention.length}</option>
                 <option value="unreviewed">
-                  Every unreviewed · {report.events.filter((e) => !e.reviewed).length}
+                  Unreviewed · {report.events.filter((e) => !e.reviewed).length}
                 </option>
                 <option value="all">All in {taxYearLabel(j, settings.year)}</option>
               </Select>
-              {spamCandidates.length > 0 && (
-                <Button
-                  size="sm"
-                  onClick={() => {
-                    taxStore.reviewMany(
-                      spamCandidates.map((e) => [e.id, { label: 'spam' }] as const),
-                    );
-                    setNotice(
-                      `${spamCandidates.length} unpriced token deposits marked spam. Reset any card to undo.`,
-                    );
-                  }}
-                >
-                  Mark {spamCandidates.length} unpriced token deposits spam
-                </Button>
-              )}
-              {unreviewedPeriod.length > 0 && (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => {
-                    taxStore.reviewMany(
-                      unreviewedPeriod.map((e) => [e.id, { label: e.label }] as const),
-                    );
-                    setNotice(
-                      `${unreviewedPeriod.length} transactions confirmed as shown: receipts as purchases, sends as sales.`,
-                    );
-                  }}
-                >
-                  Confirm {unreviewedPeriod.length} as shown
-                </Button>
-              )}
             </div>
-            <p className="mb-3 text-[11px] leading-relaxed text-faint">
-              The chain shows coins moving, not why. Moves between wallets in scope are matched
-              automatically and are not taxable. Label the rest: a deposit from an exchange you own
-              is “From my other account”, with what you paid, so its later sale has a basis.
-            </p>
+            <details className="mb-3 text-[11px] text-muted">
+              <summary className="w-fit cursor-pointer underline decoration-edge-strong">
+                Label guide
+              </summary>
+              <dl className="mt-2 grid gap-2">
+                {Object.entries(LABEL_HELP).map(([label, help]) => (
+                  <div key={label}>
+                    <dt className="font-medium text-ink">{LABEL_TEXT[label as Label]}</dt>
+                    <dd>{help}</dd>
+                  </div>
+                ))}
+              </dl>
+            </details>
+            {(spamCandidates.length > 0 || unreviewedPeriod.length > 0) && (
+              <details className="mb-3 text-[11px] text-muted">
+                <summary className="w-fit cursor-pointer underline decoration-edge-strong">
+                  Bulk review
+                </summary>
+                <p className="my-2">Check labels first. Spam is excluded from the report.</p>
+                <div className="flex flex-wrap gap-2">
+                  {spamCandidates.length > 0 && (
+                    <Button
+                      size="sm"
+                      onClick={() => {
+                        taxStore.reviewMany(
+                          spamCandidates.map((e) => [e.id, { label: 'spam' }] as const),
+                        );
+                        setNotice(
+                          `${spamCandidates.length} deposits excluded as spam. Reset a card to undo.`,
+                        );
+                      }}
+                    >
+                      Mark {spamCandidates.length} deposits as spam
+                    </Button>
+                  )}
+                  {unreviewedPeriod.length > 0 && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => {
+                        taxStore.reviewMany(
+                          unreviewedPeriod.map((e) => [e.id, { label: e.label }] as const),
+                        );
+                        setNotice(
+                          `${unreviewedPeriod.length} labels confirmed. Receipts count as purchases and sends as sales.`,
+                        );
+                      }}
+                    >
+                      Confirm {unreviewedPeriod.length} as shown
+                    </Button>
+                  )}
+                </div>
+              </details>
+            )}
             {reviewList.length === 0 ? (
               <p className="text-ok">
                 {syncedCount === 0 ? 'Read history first.' : 'Nothing here needs you.'}
@@ -1049,6 +1068,12 @@ export function TaxElement({ pane, setProps }: ElementBodyProps) {
               </ul>
             </Section>
             <Section title="history per account">
+              {duplicateCount > 0 && (
+                <p className="mb-2 text-[11px] text-muted">
+                  {duplicateCount} duplicate {duplicateCount === 1 ? 'entry' : 'entries'} skipped.
+                  Each address is counted once per chain, using the signing wallet when available.
+                </p>
+              )}
               <Table
                 head={['wallet', 'chain', 'records', 'status', '']}
                 empty="No accounts in scope."
@@ -1100,10 +1125,19 @@ export function TaxElement({ pane, setProps }: ElementBodyProps) {
               {fiat.toUpperCase()} · {scopeLabel}
             </p>
             {blockers > 0 && (
-              <p className="mb-3 text-[11px] leading-relaxed text-warm">
-                {blockers} blocking issue{blockers === 1 ? '' : 's'} remain. Exports still work and
-                list them, so nothing incomplete looks final.
-              </p>
+              <div className="mb-3 rounded-sw-sm border border-warm/30 bg-warm/5 p-2 text-[11px] leading-relaxed text-warm">
+                <p>
+                  Draft report. {blockers} blocking issue{blockers === 1 ? '' : 's'} to resolve.
+                  Workbook and JSON include the issues. CSV files carry the draft name only.
+                </p>
+                <button
+                  type="button"
+                  className="mt-1 underline"
+                  onClick={() => setProps({ tab: blockerTab })}
+                >
+                  {blockerAction}
+                </button>
+              </div>
             )}
             <div className="grid gap-2 sm:grid-cols-2">
               <button
@@ -1167,7 +1201,7 @@ export function TaxElement({ pane, setProps }: ElementBodyProps) {
                         )
                       }
                     >
-                      .csv
+                      {blockers > 0 ? 'Draft CSV' : 'CSV'}
                     </Button>
                   </li>
                 ))}
@@ -1275,7 +1309,7 @@ export function TaxElement({ pane, setProps }: ElementBodyProps) {
                 className="accent-[var(--sw-ink)]"
                 onChange={(e) => taxStore.setSettings({ includeTestnets: e.target.checked })}
               />
-              include testnets (no market value; useful for trying the flow)
+              include testnets (no market value)
             </label>
             <Section title={j.name}>
               <ul className="list-disc space-y-1 pl-4 text-[11px] leading-relaxed text-faint">

@@ -28,6 +28,13 @@ use crate::{CoreError, Result};
 pub const MAX_MESSAGE_BYTES: usize = 64 * 1024;
 const MAX_TYPES: usize = 64;
 const MAX_DEPTH: usize = 16;
+const DOMAIN_FIELDS: [(&str, &str); 5] = [
+    ("name", "string"),
+    ("version", "string"),
+    ("chainId", "uint256"),
+    ("verifyingContract", "address"),
+    ("salt", "bytes32"),
+];
 
 fn invalid(reason: impl Into<String>) -> CoreError {
     CoreError::Invalid {
@@ -182,17 +189,22 @@ pub fn typed_data_digest(data: &Value) -> Result<[u8; 32]> {
     let mut types = parse_types(data)?;
     let domain = data
         .get("domain")
+        .filter(|value| value.is_object())
         .ok_or_else(|| invalid("domain missing"))?;
-    if !types.contains_key("EIP712Domain") {
+    if let Some(fields) = types.get("EIP712Domain") {
+        // Policy and previews rely on the standard domain fields being signed.
+        for (name, kind) in DOMAIN_FIELDS {
+            let mut matching = fields.iter().filter(|(field, _)| field == name);
+            match (domain.get(name), matching.next()) {
+                (Some(_), Some((_, actual))) if actual == kind && matching.next().is_none() => {}
+                (None, None) => {}
+                _ => return Err(invalid(format!("invalid EIP712Domain field {name}"))),
+            }
+        }
+    } else {
         // Derive the domain type from the fields present, in the EIP's order.
         let mut fields = Vec::new();
-        for (n, t) in [
-            ("name", "string"),
-            ("version", "string"),
-            ("chainId", "uint256"),
-            ("verifyingContract", "address"),
-            ("salt", "bytes32"),
-        ] {
+        for (n, t) in DOMAIN_FIELDS {
             if domain.get(n).is_some() {
                 fields.push((n.to_owned(), t.to_owned()));
             }
@@ -508,6 +520,31 @@ mod tests {
             hex::encode(personal_digest(b"hello world")),
             "d9eba16ed0ecae432b71fe008c98cc872bb4cc214d3220a36f365326cf807d68"
         );
+    }
+
+    #[test]
+    fn standard_domain_fields_are_bound_to_the_declared_types() {
+        let canonical = mail(1);
+        let mut inferred = canonical.clone();
+        inferred["types"]
+            .as_object_mut()
+            .unwrap()
+            .remove("EIP712Domain");
+        assert_eq!(
+            typed_data_digest(&canonical).unwrap(),
+            typed_data_digest(&inferred).unwrap()
+        );
+
+        let mut missing_field = canonical.clone();
+        missing_field["types"]["EIP712Domain"]
+            .as_array_mut()
+            .unwrap()
+            .pop();
+        assert!(typed_data_digest(&missing_field).is_err());
+
+        let mut wrong_type = canonical;
+        wrong_type["types"]["EIP712Domain"][2]["type"] = Value::from("string");
+        assert!(typed_data_digest(&wrong_type).is_err());
     }
 
     #[test]

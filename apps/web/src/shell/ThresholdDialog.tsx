@@ -220,7 +220,7 @@ function CodeBox({ code, label }: { code: string; label: string }) {
     <div className="flex flex-col gap-2">
       <p className="text-[10px] tracking-[0.08em] text-faint uppercase">{label}</p>
       <div className="mx-auto w-[180px]">
-        <QrCode text={code} />
+        <QrCode text={code} label={`${label} QR code`} />
       </div>
       <div className="flex gap-2">
         <code className="min-w-0 flex-1 truncate rounded-sw-sm border border-edge bg-paper p-2 font-mono text-[11px] text-ink">

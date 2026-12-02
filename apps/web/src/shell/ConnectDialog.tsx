@@ -41,13 +41,7 @@ export function ConnectDialog({
   onClose: () => void;
 }) {
   return (
-    <Dialog
-      open={open}
-      onClose={onClose}
-      title="Add a wallet"
-      meta="keys stay where they are"
-      width="w-[min(94vw,460px)]"
-    >
+    <Dialog open={open} onClose={onClose} title="Add a wallet" width="w-[min(94vw,460px)]">
       <ConnectHub folderId={folderId} onClose={onClose} />
     </Dialog>
   );
@@ -191,7 +185,7 @@ function ConnectHub({ folderId, onClose }: { folderId?: string | undefined; onCl
                 key={w.uuid}
                 icon={<WalletIcon wallet={w} size={22} />}
                 title={w.name}
-                detail="Share its addresses to watch here; it keeps its keys"
+                detail="Read-only addresses"
                 badge="watch"
                 delay={next()}
                 onClick={() => void connect(w)}
@@ -200,30 +194,29 @@ function ConnectHub({ folderId, onClose }: { folderId?: string | undefined; onCl
           </ul>
           {injected.length === 0 && (
             <p className="px-2.5 py-1 text-[11px] leading-relaxed text-faint">
-              No browser wallet found. Extensions such as MetaMask, Rabby or Coinbase Wallet appear
-              here.
+              No browser wallet detected.
             </p>
           )}
-          <Heading>keys on this device</Heading>
+          <Heading>Wallet setup</Heading>
           <ul>
             <Option
               icon={<Glyph d={GLYPH.create} />}
               title="Create or restore"
-              detail="A new phrase, or one you already have"
+              detail="New or existing recovery phrase"
               delay={next()}
               onClick={() => go({ kind: 'newWallet', ...(folderId ? { folderId } : {}) })}
             />
             <Option
               icon={<Glyph d={GLYPH.ledger} />}
               title="Ledger"
-              detail="The key stays on the device; you approve on its screen"
+              detail="Approve on your Ledger"
               delay={next()}
               onClick={() => go({ kind: 'hardwareWallet', ...(folderId ? { folderId } : {}) })}
             />
             <Option
               icon={<Glyph d={GLYPH.shared} />}
               title="Shared wallet"
-              detail="Split between this device and a paired one"
+              detail="Co-sign with a paired device"
               delay={next()}
               onClick={() =>
                 go({
@@ -236,26 +229,26 @@ function ConnectHub({ folderId, onClose }: { folderId?: string | undefined; onCl
               }
             />
           </ul>
-          <Heading>no keys</Heading>
+          <Heading>Other options</Heading>
           <ul>
             <Option
               icon={<Glyph d={GLYPH.watch} />}
               title="Watch an address"
-              detail="Balances and history for any address, on one chain or many"
+              detail="Read-only balances and history"
               delay={next()}
               onClick={() => go({ kind: 'watch', ...(folderId ? { folderId } : {}) })}
             />
             <Option
               icon={<Glyph d={GLYPH.import} />}
               title="Open a sealed set"
-              detail="A directory or wallet exported from another StackWallet"
+              detail="Wallets or folders from a paired device"
               delay={next()}
               onClick={() => go({ kind: 'importSet' })}
             />
             <Option
               icon={<Glyph d={GLYPH.dapps} />}
               title="Connect to a dapp"
-              detail="WalletConnect: use these wallets inside web apps"
+              detail="WalletConnect session"
               delay={next()}
               onClick={() => go({ kind: 'walletConnect' })}
             />
@@ -279,8 +272,7 @@ function ConnectHub({ folderId, onClose }: { folderId?: string | undefined; onCl
           <p
             className={`mt-1 max-w-[30ch] text-[11px] leading-relaxed ${step.error ? 'text-danger' : 'text-faint'}`}
           >
-            {step.error ??
-              'StackWallet asks only for addresses. Nothing will be signed, and no permission to spend is requested.'}
+            {step.error ?? 'Share addresses only. No signing or spending permissions.'}
           </p>
           <div className="mt-5 flex gap-2">
             <Button size="sm" variant="ghost" onClick={() => setStep({ kind: 'home' })}>
@@ -325,7 +317,7 @@ function ConnectHub({ folderId, onClose }: { folderId?: string | undefined; onCl
             {step.chains === 1 ? '' : 's'}
           </p>
           <p className="mt-1 max-w-[32ch] text-[11px] leading-relaxed text-faint">
-            Refresh balances when you want them; until then nothing is sent anywhere.
+            Refreshing balances sends addresses to public endpoints.
           </p>
           <div className="mt-5 flex gap-2">
             <Button size="sm" variant="ghost" onClick={onClose}>

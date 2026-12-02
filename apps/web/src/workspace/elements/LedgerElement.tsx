@@ -65,10 +65,13 @@ export function LedgerElement({ pane }: ElementBodyProps) {
 
   if (assets.length === 0) {
     return (
-      <p className="p-4 text-[12px] text-faint">
-        Balance history fills in as balances load. Totals are recorded locally on every complete
-        refresh; nothing leaves this device.
-      </p>
+      <div data-stack-fit className="space-y-1.5 p-4 text-[12px] text-muted">
+        <p className="font-semibold text-ink">No balance snapshots yet</p>
+        <p>
+          Add a wallet or watch an address. A complete balance refresh records a snapshot on this
+          device.
+        </p>
+      </div>
     );
   }
 
@@ -84,7 +87,7 @@ export function LedgerElement({ pane }: ElementBodyProps) {
             ? `Last observed ${new Date(lastObserved.t).toLocaleString()}${now - lastObserved.t > 300_000 ? ' · older than 5 minutes' : ''}`
             : 'No observation yet'}
         </p>
-        <p role="status" aria-live="polite" aria-atomic="true">
+        <p>
           {selected
             ? `${new Date(selected.t).toLocaleString()} · ${formatLedgerAmount(selected.amount, selected.decimals)} ${symbol}`
             : 'No snapshots in this range. Choose a wider range in settings or complete a balance refresh.'}

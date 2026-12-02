@@ -75,6 +75,7 @@ export async function passkeySecret(credentialId: string): Promise<Uint8Array> {
  */
 export async function createPasskey(
   label: string,
+  attachment?: AuthenticatorAttachment,
 ): Promise<{ credentialId: string; secret: Uint8Array }> {
   const cred = (await navigator.credentials.create({
     publicKey: {
@@ -89,7 +90,11 @@ export async function createPasskey(
         { type: 'public-key', alg: -7 },
         { type: 'public-key', alg: -257 },
       ],
-      authenticatorSelection: { userVerification: 'required', residentKey: 'preferred' },
+      authenticatorSelection: {
+        userVerification: 'required',
+        residentKey: 'preferred',
+        ...(attachment ? { authenticatorAttachment: attachment } : {}),
+      },
       timeout: 60_000,
       extensions: { prf: { eval: { first: PRF_INPUT } } } as AuthenticationExtensionsClientInputs,
     },
@@ -97,7 +102,9 @@ export async function createPasskey(
   if (!cred) throw new Error('No passkey was created');
   const ext = cred.getClientExtensionResults() as PrfResults;
   if (ext.prf?.enabled === false)
-    throw new Error('This authenticator does not support the PRF extension; use a PIN instead');
+    throw new Error(
+      'This authenticator does not support vault unlock. Try another security key or use your vault passphrase.',
+    );
   const credentialId = toBase64Url(new Uint8Array(cred.rawId));
   const secret = prfBytes(ext) ?? (await passkeySecret(credentialId));
   return { credentialId, secret };

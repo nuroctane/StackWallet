@@ -189,13 +189,27 @@ export class RpcFailoverError extends Error {
   ) {
     super(
       `all ${causes.length} rpc endpoint(s) for ${chainId} failed: ` +
-        causes.map((c) => `${c.url} (${describe(c.error)})`).join('; '),
+        causes
+          .map((c) => `${endpointOrigin(c.url)} (${endpointMessage(c.url, describe(c.error))})`)
+          .join('; '),
     );
   }
 }
 
 function describe(error: unknown): string {
   return error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+}
+
+function endpointOrigin(url: string): string {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return 'RPC endpoint';
+  }
+}
+
+function endpointMessage(url: string, message: string): string {
+  return url ? message.replaceAll(url, () => endpointOrigin(url)) : message;
 }
 
 export interface FailoverOptions {
@@ -407,7 +421,7 @@ export class HttpError extends Error {
     readonly status: number,
     readonly body: string,
   ) {
-    super(`HTTP ${status} from ${url}`);
+    super(`HTTP ${status} from ${endpointOrigin(url)}`);
   }
 }
 
@@ -418,7 +432,7 @@ export class RpcTimeoutError extends Error {
     readonly url: string,
     readonly timeoutMs: number,
   ) {
-    super(`request to ${url} timed out after ${timeoutMs}ms`);
+    super(`request to ${endpointOrigin(url)} timed out after ${timeoutMs}ms`);
   }
 }
 
@@ -431,7 +445,9 @@ export class JsonRpcError extends Error {
     message: string,
     readonly data?: unknown,
   ) {
-    super(`json-rpc error ${code} from ${url}: ${message}`);
+    super(
+      `json-rpc error ${code} from ${endpointOrigin(url)}: ${endpointMessage(url, message).slice(0, 512)}`,
+    );
   }
 }
 
@@ -442,22 +458,24 @@ export class MalformedResponseError extends Error {
     readonly url: string,
     detail: string,
   ) {
-    super(`malformed response from ${url}: ${detail}`);
+    super(`malformed response from ${endpointOrigin(url)}: ${detail}`);
   }
 }
 
-const JsonRpcEnvelope = z.object({
-  jsonrpc: z.literal('2.0'),
-  id: z.union([z.string(), z.number(), z.null()]).optional(),
-  result: z.unknown().optional(),
-  error: z
-    .object({
-      code: z.number().int(),
-      message: z.string().transform((m) => m.slice(0, 512)),
-      data: z.unknown().optional(),
-    })
-    .optional(),
-});
+const JsonRpcEnvelope = z
+  .object({
+    jsonrpc: z.literal('2.0'),
+    id: z.number().int(),
+    result: z.unknown().optional(),
+    error: z
+      .object({
+        code: z.number().int(),
+        message: z.string(),
+        data: z.unknown().optional(),
+      })
+      .optional(),
+  })
+  .refine((entry) => (entry.result !== undefined) !== (entry.error !== undefined));
 
 /** Largest response body accepted from any endpoint. Balances and receipts are tiny. */
 export const MAX_BODY_BYTES = 1 << 20;
@@ -626,8 +644,8 @@ export async function fetchJsonRpcBatch(
   for (const entry of raw) {
     const parsed = JsonRpcEnvelope.safeParse(entry);
     if (!parsed.success) throw new MalformedResponseError(url, 'batch entry is not an envelope');
-    const id = typeof parsed.data.id === 'number' ? parsed.data.id : NaN;
-    if (!Number.isInteger(id) || id < 1 || id > calls.length || byId.has(id)) {
+    const { id } = parsed.data;
+    if (id < 1 || id > calls.length || byId.has(id)) {
       throw new MalformedResponseError(url, 'batch entry has a bad id');
     }
     byId.set(id, parsed.data);
@@ -661,12 +679,10 @@ export async function fetchJsonRpc(
   );
   const parsed = JsonRpcEnvelope.safeParse(raw);
   if (!parsed.success) throw new MalformedResponseError(url, 'not a JSON-RPC 2.0 envelope');
+  if (parsed.data.id !== 1) throw new MalformedResponseError(url, 'answer has a bad id');
   if (parsed.data.error) {
     const { code, message, data } = parsed.data.error;
     throw new JsonRpcError(url, code, message, data);
-  }
-  if (typeof raw !== 'object' || raw === null || !('result' in raw)) {
-    throw new MalformedResponseError(url, 'envelope has neither result nor error');
   }
   return parsed.data.result;
 }

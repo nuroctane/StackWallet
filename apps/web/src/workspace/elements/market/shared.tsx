@@ -72,16 +72,20 @@ export function fmtPct(v: number | null): string {
 
 /** Source names, agreement and age of a quote; divergence is flagged, never hidden. */
 export function QuoteProvenance({ quote, now }: { quote: Quote; now: number }) {
-  const ageMin = Math.max(0, Math.round((now - quote.fetchedAtMs) / 60_000));
+  const oldest = Math.min(quote.fetchedAtMs, ...quote.sources.map((source) => source.observedAtMs));
+  const ageMin = Math.max(0, Math.floor((now - oldest) / 60_000));
   const names = quote.sources.map((s) => SOURCE_LABEL[s.source]).join(' + ');
   const detail = quote.sources
     .map(
       (s) =>
-        `${SOURCE_LABEL[s.source]} ${fmtUsd(s.usd)} @ ${new Date(s.observedAtMs).toLocaleTimeString()}`,
+        `${SOURCE_LABEL[s.source]} ${fmtUsd(s.usd)} · ${new Date(s.observedAtMs).toLocaleString()}`,
     )
     .join('\n');
   return (
-    <span title={detail} className="whitespace-nowrap text-faint">
+    <span
+      title={`${detail}\nFetched ${new Date(quote.fetchedAtMs).toLocaleString()}`}
+      className="text-faint"
+    >
       {names}
       {quote.confidence === 'divergent' ? (
         <span className="text-danger"> · sources differ {quote.spreadPct.toFixed(1)}%</span>
@@ -90,7 +94,7 @@ export function QuoteProvenance({ quote, now }: { quote: Quote; now: number }) {
       ) : (
         ''
       )}
-      {ageMin >= 1 ? ` · ${ageMin}m` : ''}
+      {ageMin >= 1 ? ` · ${quote.sources.length > 1 ? 'oldest ' : ''}${ageMin}m ago` : ''}
     </span>
   );
 }

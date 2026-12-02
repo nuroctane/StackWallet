@@ -174,8 +174,10 @@ keeps the tag rather than clearing it, and an indexer that omits a log hides tha
   the SDK loads lazily with telemetry disabled. A dapp sees only the chosen wallet's keyed EVM
   testnet accounts. Transaction requests become ordinary proposals whose destination is marked
   untrusted; signing requests go through core message signing with a fresh session proof, and
-  `personal_sign` payloads that are not UTF-8 text (usually a bare hash) are refused. Dapp names
-  and URLs are reduced to printable ASCII, and Reown's domain verification is shown, not trusted.
+  `personal_sign` payloads that are not UTF-8 text (usually a bare hash) are refused. Typed data
+  must name the network addressed by the request. The full message is available for review, with
+  invisible control characters escaped for display. Dapp names and URLs are reduced to printable
+  ASCII, and Reown's domain verification is shown, not trusted.
 - **Browser wallets** (EIP-6963 extensions, with a legacy `window.ethereum` fallback) are used
   only to read addresses: the add-wallet sheet calls `eth_requestAccounts` and `eth_chainId` and
   nothing else, and the result becomes watch-only wallets. StackWallet never asks an extension
@@ -352,8 +354,8 @@ part of it does.
 
 EVM signing is restricted to known testnets in the core (`evm::check_chain` at proposal), as
 for the other families; EVM mainnet funds cannot move until the EVM support gates pass.
-Off-chain signatures follow the same line: EIP-712 typed data must name a signing testnet in
-`domain.chainId` (a permit or marketplace order is value without a transaction), EIP-191 text
+Off-chain EIP-712 signatures must name a signing testnet in `domain.chainId`. The core checks that
+the signed domain includes each supplied standard field with its prescribed type. EIP-191 text
 messages carry no chain and are allowed. Both need a fresh session proof (no PIN), check that
 the key derives to the shown address, and append a `messageSigned` audit row before returning.
 

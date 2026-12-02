@@ -2,6 +2,7 @@ import type { TxRecord } from '@stackwallet/chains';
 import { z } from 'zod';
 
 import type { CostMethod, Fiat, Term } from './jurisdictions.js';
+import { FIATS } from './jurisdictions.js';
 
 /**
  * Labels follow the vocabulary of the tools people import into (CoinTracker,
@@ -145,8 +146,10 @@ export const EventOverride = z.object({
   note: z.string().max(500).optional(),
   /** Fiat value of the whole event (what was received, or what was given). */
   value: Decimal.optional(),
+  valueFiat: z.enum(FIATS).optional(),
   /** Original cost for `transfer-in` and `gift-in`, in report fiat. */
   basis: Decimal.optional(),
+  basisFiat: z.enum(FIATS).optional(),
   /** Original acquisition time for `transfer-in` and `gift-in`. */
   acquiredAtMs: z.number().int().nonnegative().optional(),
 });
@@ -203,7 +206,7 @@ export interface Lot {
   amount: bigint;
   /** Remaining basis in fiat micros, or null when it cannot be proven. */
   cost: bigint | null;
-  acquiredAtMs: number;
+  acquiredAtMs: number | null;
   eventId: string;
 }
 
@@ -243,6 +246,9 @@ export type IssueCode =
   | 'unreviewed'
   | 'missing-price'
   | 'missing-basis'
+  | 'missing-acquisition-date'
+  | 'override-currency'
+  | 'pooling-rule'
   | 'unknown-fee'
   | 'unknown-decimals'
   | 'history-incomplete'
@@ -301,6 +307,8 @@ export interface TaxReport {
   settings: TaxSettings;
   period: { startMs: number; endMs: number; label: string };
   events: TaxEvent[];
+  /** Undated or earlier events whose unresolved issues need attention in this report. */
+  outsidePeriodReview: TaxEvent[];
   /** Fiat value of each processed event, or null when it could not be priced. */
   values: ReadonlyMap<string, bigint | null>;
   disposals: Disposal[];

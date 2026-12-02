@@ -36,7 +36,9 @@ export function ElementCatalogue({
   const items = useMemo(
     () =>
       ELEMENT_KINDS.map((k) => registry[k])
-        .filter((d) => fuzzyMatch(query, d.title) || fuzzyMatch(query, d.hint))
+        .filter((d) =>
+          [d.title, d.hint, ...(d.keywords ?? [])].some((term) => fuzzyMatch(query, term)),
+        )
         .sort((a, b) => Number(!fuzzyMatch(query, a.title)) - Number(!fuzzyMatch(query, b.title))),
     [query],
   );
@@ -138,9 +140,6 @@ export function ElementCatalogue({
                 >
                   {d.hint}
                 </span>
-              </span>
-              <span className="shrink-0 text-[10px] text-faint">
-                {d.defaultSize.w}×{d.defaultSize.h}
               </span>
             </li>
           ))}

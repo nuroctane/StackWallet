@@ -16,15 +16,16 @@ import type { ElementBodyProps } from './types.js';
 export function OverviewElement() {
   const state = useDirectory();
   return (
-    <div className="sw-embed-scroll">
+    <div className="sw-embed-scroll" data-stack-fit={state.wallets.length === 0 ? '' : undefined}>
       <Overview state={state} />
     </div>
   );
 }
 
 export function DirectoryElement() {
+  const state = useDirectory();
   return (
-    <Embedded>
+    <Embedded stackFit={state.folders.length === 1 && state.wallets.length === 0}>
       <DirectoryTree />
     </Embedded>
   );

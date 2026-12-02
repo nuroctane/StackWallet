@@ -24,8 +24,9 @@ export interface SearchResult {
   id: string;
   type: ResultType;
   label: string;
-  /** Dimmed suffix after the label: path, dimensions, hint. */
+  /** Dimmed suffix after the label, such as a path or hint. */
   dim?: string;
+  keywords?: readonly string[] | undefined;
   run: () => void;
 }
 
@@ -48,7 +49,7 @@ export function rank(query: string, results: readonly SearchResult[]): SearchRes
     if (l.startsWith(q)) return 0;
     if (l.includes(q)) return 1;
     if (fuzzyMatch(q, r.label)) return 2;
-    if (r.dim && fuzzyMatch(q, r.dim)) return 3;
+    if ([r.dim ?? '', ...(r.keywords ?? [])].some((term) => fuzzyMatch(q, term))) return 3;
     return 9;
   };
   return results
@@ -307,6 +308,7 @@ function SearchBody({
         type: 'element',
         label: d.title,
         dim: d.hint,
+        keywords: d.keywords,
         run: () => addElement(kind),
       });
     }
@@ -413,7 +415,7 @@ function SearchBody({
             setCursor(0);
           }}
           onKeyDown={onKeyDown}
-          placeholder="search wallets, folders, elements, layouts, devices, chains, actions"
+          placeholder="Search workspace"
           aria-label="Search"
           spellCheck={false}
           autoComplete="off"

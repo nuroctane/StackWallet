@@ -10,6 +10,7 @@ import {
   type Dapp,
   type PendingRequest,
 } from '../walletconnect/client.js';
+import { visibleMessage } from '../walletconnect/requests.js';
 import { AddressLabel } from './AddressLabel.js';
 import { SessionField, sessionReady } from './ExportGateFields.js';
 import { typedSummary } from './SignMessageDialog.js';
@@ -249,9 +250,14 @@ function RequestCard({ request: r }: { request: PendingRequest }) {
   const propose = async () => {
     setWorking(true);
     setError(null);
-    const out = await walletConnect.propose(r.id);
-    setWorking(false);
-    if (!out.ok) setError(out.error);
+    try {
+      const out = await walletConnect.propose(r.id);
+      if (!out.ok) setError(out.error);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setWorking(false);
+    }
   };
 
   return (
@@ -263,8 +269,9 @@ function RequestCard({ request: r }: { request: PendingRequest }) {
       {a.kind === 'send' ? (
         <>
           <p className="text-muted">
-            {a.dataHex ? 'Call' : 'Send to'} <AddressLabel address={a.to} chainId={r.chainId} /> ·{' '}
-            {a.value} wei{a.dataHex ? ` · ${a.dataHex.length / 2} bytes of calldata` : ''}
+            {a.dataHex ? 'Call' : 'Send to'}{' '}
+            <AddressLabel address={a.to} chainId={r.chainId} full /> · {a.value} wei
+            {a.dataHex ? ` · ${a.dataHex.length / 2} bytes of calldata` : ''}
           </p>
           {r.txId ? (
             <p className="text-faint">
@@ -279,13 +286,26 @@ function RequestCard({ request: r }: { request: PendingRequest }) {
         </>
       ) : (
         <>
+          <div className="flex min-w-0 gap-2">
+            <span className="shrink-0 text-faint">Signer</span>
+            <code className="break-all text-ink">{a.account.address}</code>
+          </div>
           {a.messageKind === 'typedData' && (
-            <p className="text-ink">
-              {typedSummary(a.payload) ?? 'typed data that does not parse'}
+            <p className="text-ink break-words">
+              {visibleMessage(typedSummary(a.payload) ?? 'Typed data summary unavailable')}
             </p>
           )}
-          <pre className="max-h-32 overflow-auto rounded-sw-sm border border-edge bg-paper p-2 font-mono text-[11px] whitespace-pre-wrap text-ink">
-            {a.payload.slice(0, 4000)}
+          <p className="text-warm">
+            Review the full message before signing. Signatures can authorize app actions.
+          </p>
+          <pre
+            tabIndex={0}
+            role="region"
+            aria-label="Full message to sign"
+            dir="ltr"
+            className="max-h-48 overflow-auto rounded-sw-sm border border-edge bg-paper p-2 font-mono text-[11px] whitespace-pre-wrap break-all text-ink"
+          >
+            {visibleMessage(a.payload)}
           </pre>
           <SessionField
             value={session}
@@ -296,7 +316,12 @@ function RequestCard({ request: r }: { request: PendingRequest }) {
       )}
       {error && <p className="text-danger">{error}</p>}
       <div className="flex justify-end gap-2">
-        <Button size="sm" variant="ghost" onClick={() => void walletConnect.decline(r.id)}>
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={working}
+          onClick={() => void walletConnect.decline(r.id)}
+        >
           Decline
         </Button>
         {a.kind === 'send' && !r.txId && (

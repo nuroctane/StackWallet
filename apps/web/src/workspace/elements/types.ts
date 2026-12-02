@@ -39,6 +39,8 @@ export interface ElementDefinition {
   title: string;
   /** One-line hint shown dimmed after the name in catalogues. */
   hint: string;
+  /** Search terms that do not need to appear in the hint. */
+  keywords?: readonly string[];
   defaultSize: { w: number; h: number };
   minSize?: { w: number; h: number };
   defaultProps?: PaneProps;

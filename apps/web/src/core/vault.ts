@@ -866,12 +866,16 @@ export class VaultStore {
     });
   }
 
-  addPasskey(passphrase: string, label: string): Promise<VaultResult> {
+  addPasskey(
+    passphrase: string,
+    label: string,
+    attachment?: AuthenticatorAttachment,
+  ): Promise<VaultResult> {
     return this.guarded(async () => {
       const v = this.unlockedVault();
       // Check the passphrase before the biometric prompt, so a typo costs no ceremony.
       await v.verifySession({ kind: 'passphrase', passphrase }, false);
-      const { credentialId, secret } = await createPasskey(label);
+      const { credentialId, secret } = await createPasskey(label, attachment);
       await v.addSlot({
         passphrase,
         kind: 'passkey',

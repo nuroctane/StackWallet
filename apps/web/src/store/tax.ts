@@ -58,7 +58,7 @@ const SYNC_CONCURRENCY = 3;
 const Settings = z.object({
   jurisdiction: z.string().regex(/^[a-z]{2,8}$/),
   method: z.enum(['fifo', 'lifo', 'hifo', 'acb']),
-  fiat: z.enum(FIATS as unknown as [Fiat, ...Fiat[]]),
+  fiat: z.enum(FIATS),
   pooling: z.enum(['wallet', 'universal']),
   fees: z.enum(['dispose', 'ignore']),
   year: z.number().int().min(2009).max(2200),
@@ -589,11 +589,9 @@ export class TaxStore {
     const next = { ...this.state.overrides };
     if (patch === null) delete next[eventId];
     else {
-      const merged: Record<string, unknown> = { ...next[eventId], ...patch };
-      for (const k of Object.keys(merged))
-        if (merged[k] === undefined || merged[k] === '') delete merged[k];
+      const merged = this.mergeReview(next[eventId], patch);
       if (Object.keys(merged).length === 0) delete next[eventId];
-      else next[eventId] = EventOverride.parse(merged);
+      else next[eventId] = merged;
     }
     if (Object.keys(next).length > MAX_OVERRIDES) throw new Error('Too many review decisions');
     write(this.storage, TAX_OVERRIDES_KEY, next);
@@ -602,10 +600,29 @@ export class TaxStore {
 
   reviewMany(entries: readonly (readonly [string, Partial<EventOverride>])[]): void {
     const next = { ...this.state.overrides };
-    for (const [id, patch] of entries) next[id] = EventOverride.parse({ ...next[id], ...patch });
+    for (const [id, patch] of entries) {
+      const merged = this.mergeReview(next[id], patch);
+      if (Object.keys(merged).length === 0) delete next[id];
+      else next[id] = merged;
+    }
     if (Object.keys(next).length > MAX_OVERRIDES) throw new Error('Too many review decisions');
     write(this.storage, TAX_OVERRIDES_KEY, next);
     this.set({ overrides: next });
+  }
+
+  private mergeReview(
+    previous: EventOverride | undefined,
+    patch: Partial<EventOverride>,
+  ): EventOverride {
+    const fiat = this.state.prefs.settings.fiat;
+    const merged = { ...previous, ...patch };
+    if ('value' in patch) merged.valueFiat = patch.value ? fiat : undefined;
+    if ('basis' in patch) merged.basisFiat = patch.basis ? fiat : undefined;
+    return EventOverride.parse(
+      Object.fromEntries(
+        Object.entries(merged).filter(([, value]) => value !== undefined && value !== ''),
+      ),
+    );
   }
 
   /** Review decisions for backup or for another device; they hold no addresses or keys. */

@@ -27,71 +27,82 @@ export function TopBar({ trayOpen, onToggleTray }: TopBarProps) {
 
   return (
     <header className="sw-workspace-topbar flex h-10 flex-none items-center gap-2 border-b border-edge bg-paper px-3 font-mono text-[12px] lowercase">
-      <span className="mr-1 font-semibold tracking-[-0.01em] text-ink">stackwallet</span>
+      <div className="sw-workspace-actions">
+        <span className="mr-1 font-semibold tracking-[-0.01em] text-ink">stackwallet</span>
 
-      <LayoutLockButton locked={locked} />
+        <LayoutLockButton locked={locked} />
 
-      <button
-        type="button"
-        className="sw-pressable flex h-7 w-[260px] items-center justify-between rounded-sw-sm border border-edge bg-surface px-2 text-left text-faint"
-        aria-label="search"
-        title="search (/)"
-        onClick={() => api.openSearch()}
-      >
-        <span>search</span>
-        <Kbd>/</Kbd>
-      </button>
-
-      <button
-        type="button"
-        className={ghost}
-        aria-haspopup="dialog"
-        title="add element (ctrl+shift+e)"
-        onClick={(e) => {
-          // A click here means "next free slot", not the last double-clicked spot.
-          canvasPointRef.current = null;
-          api.openCatalogue(e.currentTarget);
-        }}
-      >
-        elements
-        <span aria-hidden className="text-faint">
-          ▾
-        </span>
-      </button>
-
-      <button
-        type="button"
-        className={ghost}
-        aria-haspopup="dialog"
-        title="theme studio (t)"
-        onClick={() => api.openTheme()}
-      >
-        <PaletteIcon />
-        theme
-      </button>
-
-      <VaultChip onOpen={() => api.openVault()} />
-
-      <span className="inline-flex items-center gap-1.5 px-1 text-[11px] text-faint">
-        <span
-          aria-hidden
-          className={`inline-block h-1.5 w-1.5 rounded-full ${coreDot[api.coreState]}`}
-        />
-        <span title={`core ${api.coreState}`}>{api.coreLabel}</span>
-      </span>
-
-      {onToggleTray && (
         <button
           type="button"
-          className={`${ghost} ${trayOpen ? 'text-ink' : ''}`}
-          aria-pressed={trayOpen ?? false}
-          aria-label="activity"
-          title="activity (ctrl+.)"
-          onClick={onToggleTray}
+          className="sw-pressable flex h-7 w-[260px] items-center justify-between rounded-sw-sm border border-edge bg-surface px-2 text-left text-faint"
+          aria-label="search"
+          title="search (/)"
+          onClick={() => api.openSearch()}
         >
-          <TrayIcon />
+          <span>search</span>
+          <span className="sw-workspace-search-key">
+            <Kbd>/</Kbd>
+          </span>
         </button>
-      )}
+
+        <button
+          type="button"
+          className={ghost}
+          aria-haspopup="dialog"
+          title="add element (ctrl+shift+e)"
+          onClick={(e) => {
+            // A click here means "next free slot", not the last double-clicked spot.
+            canvasPointRef.current = null;
+            api.openCatalogue(e.currentTarget);
+          }}
+        >
+          elements
+          <span aria-hidden className="text-faint">
+            ▾
+          </span>
+        </button>
+      </div>
+      <div className="sw-workspace-tools">
+        <button
+          type="button"
+          className={ghost}
+          aria-haspopup="dialog"
+          title="theme studio (t)"
+          onClick={() => api.openTheme()}
+        >
+          <PaletteIcon />
+          theme
+        </button>
+
+        <VaultChip onOpen={() => api.openVault()} />
+
+        <span className="inline-flex items-center gap-1.5 px-1 text-[11px] text-faint">
+          <span
+            aria-hidden
+            className={`inline-block h-1.5 w-1.5 rounded-full ${coreDot[api.coreState]}`}
+          />
+          <span className="sw-workspace-core-label" title={`core ${api.coreState}`}>
+            {api.coreLabel}
+          </span>
+          <span className="sw-workspace-core-compact">
+            <span className="sr-only">{`Core ${api.coreState}`}</span>
+            <span aria-hidden>{api.coreState === 'online' ? 'core' : api.coreState}</span>
+          </span>
+        </span>
+
+        {onToggleTray && (
+          <button
+            type="button"
+            className={`${ghost} ${trayOpen ? 'text-ink' : ''}`}
+            aria-pressed={trayOpen ?? false}
+            aria-label="activity"
+            title="activity (ctrl+.)"
+            onClick={onToggleTray}
+          >
+            <TrayIcon />
+          </button>
+        )}
+      </div>
     </header>
   );
 }
@@ -125,14 +136,14 @@ function VaultChip({ onOpen }: { onOpen: () => void }) {
   return (
     <button
       type="button"
-      className={`${ghost} ml-auto ${status.kind === 'unlocked' ? 'text-ink' : ''}`}
+      className={`${ghost} sw-workspace-vault ml-auto ${status.kind === 'unlocked' ? 'text-ink' : ''}`}
       aria-haspopup="dialog"
       title={status.kind === 'locked' ? 'unlock vault' : 'vault'}
       disabled={status.kind === 'loading'}
       onClick={onOpen}
     >
       <PadlockIcon locked={status.kind !== 'unlocked'} />
-      <span>{label}</span>
+      <span className="min-w-0 truncate">{label}</span>
       <span aria-hidden className={`inline-block h-1.5 w-1.5 rounded-full ${dot}`} />
     </button>
   );
@@ -169,7 +180,7 @@ function LayoutLockButton({ locked }: { locked: boolean }) {
       <span key={latch} className={latch > 0 ? 'sw-latch inline-flex' : 'inline-flex'}>
         <LockStateIcon locked={locked} />
       </span>
-      layout
+      <span className="sw-workspace-layout-label">layout</span>
     </button>
   );
 }

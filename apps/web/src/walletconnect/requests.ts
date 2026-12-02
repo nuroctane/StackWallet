@@ -11,7 +11,8 @@ import { z } from 'zod';
 export const WC_METHODS = ['eth_sendTransaction', 'personal_sign', 'eth_signTypedData_v4'] as const;
 export const WC_EVENTS = ['chainChanged', 'accountsChanged'] as const;
 
-const Hex = z.string().regex(/^0x[0-9a-fA-F]*$/);
+const MAX_MESSAGE_BYTES = 64 * 1024;
+const Hex = z.string().regex(/^0x(?:[0-9a-fA-F]{2})*$/);
 const Quantity = z
   .string()
   .regex(/^0x[0-9a-fA-F]{1,64}$/)
@@ -27,11 +28,22 @@ const SendParams = z.tuple([
     input: Hex.max(2 + 2 * 128 * 1024).optional(),
   }),
 ]);
-const PersonalParams = z.tuple([z.string().max(2 + 2 * 64 * 1024), Address]);
+const PersonalParams = z.tuple([z.string().max(2 + 2 * MAX_MESSAGE_BYTES), Address]);
 const TypedParams = z.tuple([
   Address,
-  z.union([z.string().max(64 * 1024), z.record(z.string(), z.unknown())]),
+  z.union([z.string().max(MAX_MESSAGE_BYTES), z.record(z.string(), z.unknown())]),
 ]);
+const TypedDomain = z.object({
+  domain: z.object({
+    chainId: z.union([
+      z.number().int().nonnegative(),
+      z
+        .string()
+        .trim()
+        .regex(/^(?:[0-9]{1,78}|0x[0-9a-fA-F]{1,64})$/),
+    ]),
+  }),
+});
 
 export type WcAction =
   | {
@@ -68,10 +80,19 @@ export function personalText(message: string): string | null {
   if (!/^0x([0-9a-fA-F]{2})*$/.test(message)) return message;
   const bytes = Uint8Array.from(message.slice(2).match(/../g) ?? [], (b) => parseInt(b, 16));
   try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
   } catch {
     return null;
   }
+}
+
+/** Keep invisible controls reviewable without altering the signing payload. */
+export function visibleMessage(payload: string): string {
+  return payload.replace(/[\p{Cf}\p{Cc}]/gu, (char) =>
+    char === '\n' || char === '\t'
+      ? char
+      : `\\u{${char.codePointAt(0)!.toString(16).toUpperCase()}}`,
+  );
 }
 
 /**
@@ -107,6 +128,8 @@ export function toAction(
     if (!account) return refuse(UNAUTHORIZED, 'unknown signer');
     const text = personalText(p.data[0]);
     if (text === null) return refuse(UNSUPPORTED, 'refusing to sign bytes that are not text');
+    if (new TextEncoder().encode(text).length > MAX_MESSAGE_BYTES)
+      return refuse(INVALID_PARAMS, 'message exceeds the 64 KiB limit');
     return { kind: 'sign', account, messageKind: 'personal', payload: text };
   }
   if (method === 'eth_signTypedData_v4') {
@@ -115,6 +138,18 @@ export function toAction(
     const account = find(p.data[0]);
     if (!account) return refuse(UNAUTHORIZED, 'unknown signer');
     const payload = typeof p.data[1] === 'string' ? p.data[1] : JSON.stringify(p.data[1]);
+    if (new TextEncoder().encode(payload).length > MAX_MESSAGE_BYTES)
+      return refuse(INVALID_PARAMS, 'message exceeds the 64 KiB limit');
+    let value: unknown;
+    try {
+      value = JSON.parse(payload);
+    } catch {
+      return refuse(INVALID_PARAMS, 'invalid typed data JSON');
+    }
+    const typed = TypedDomain.safeParse(value);
+    if (!typed.success) return refuse(INVALID_PARAMS, 'typed data must name its domain chain');
+    if (`eip155:${BigInt(typed.data.domain.chainId)}` !== chainId)
+      return refuse(INVALID_PARAMS, 'typed data domain chain does not match the request network');
     return { kind: 'sign', account, messageKind: 'typedData', payload };
   }
   return refuse(UNSUPPORTED, `${method} is not supported`);

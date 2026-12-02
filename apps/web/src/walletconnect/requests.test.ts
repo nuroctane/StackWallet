@@ -1,7 +1,7 @@
 import type { Account } from '@stackwallet/core-client';
 import { describe, expect, it } from 'vitest';
 
-import { buildNamespaces, cleanText, personalText, toAction } from './requests.js';
+import { buildNamespaces, cleanText, personalText, toAction, visibleMessage } from './requests.js';
 
 const ME = '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266';
 const TO = '0x70997970C51812dc3A010C7d01b50e0d17dc79C8';
@@ -47,11 +47,15 @@ describe('walletconnect requests', () => {
         accounts,
       ),
     ).toMatchObject({ kind: 'refuse' });
+    expect(
+      toAction('eth_sendTransaction', [{ from: ME, to: TO, data: '0x1' }], SEPOLIA, accounts),
+    ).toMatchObject({ kind: 'refuse', code: -32602 });
   });
 
   it('signs personal messages as text and refuses opaque bytes', () => {
     expect(personalText('0x68656c6c6f')).toBe('hello');
     expect(personalText('plain')).toBe('plain');
+    expect(personalText('0xefbbbf6869')).toBe('\uFEFFhi');
     expect(personalText(`0x${'ff'.repeat(32)}`)).toBeNull();
     expect(toAction('personal_sign', ['0x68656c6c6f', ME], SEPOLIA, accounts)).toMatchObject({
       kind: 'sign',
@@ -72,10 +76,40 @@ describe('walletconnect requests', () => {
       messageKind: 'typedData',
       payload: JSON.stringify(typed),
     });
+    const hexChain = { ...typed, domain: { chainId: '0xaa36a7' } };
+    expect(
+      toAction('eth_signTypedData_v4', [ME, JSON.stringify(hexChain)], SEPOLIA, accounts),
+    ).toMatchObject({ kind: 'sign' });
     expect(toAction('eth_sign', [ME, '0x00'], SEPOLIA, accounts)).toMatchObject({
       kind: 'refuse',
       code: 4200,
     });
+  });
+
+  it('rejects invalid and mismatched typed-data domains', () => {
+    for (const payload of ['{', '{}', '{"domain":{"chainId":1}}']) {
+      expect(toAction('eth_signTypedData_v4', [ME, payload], SEPOLIA, accounts)).toMatchObject({
+        kind: 'refuse',
+        code: -32602,
+      });
+    }
+  });
+
+  it('applies the core message size limit to UTF-8 and object payloads', () => {
+    expect(toAction('personal_sign', ['é'.repeat(32_769), ME], SEPOLIA, accounts)).toMatchObject({
+      kind: 'refuse',
+      code: -32602,
+    });
+    const oversized = { domain: { chainId: 11155111 }, message: 'a'.repeat(65_536) };
+    expect(toAction('eth_signTypedData_v4', [ME, oversized], SEPOLIA, accounts)).toMatchObject({
+      kind: 'refuse',
+      code: -32602,
+    });
+  });
+
+  it('keeps the entire message visible and escapes invisible controls', () => {
+    const prefix = 'a'.repeat(4_200);
+    expect(visibleMessage(`${prefix}\n\u202e\u0000end`)).toBe(`${prefix}\n\\u{202E}\\u{0}end`);
   });
 
   it('offers only signing testnets with keyed accounts', () => {

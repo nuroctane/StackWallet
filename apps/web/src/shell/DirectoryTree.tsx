@@ -192,7 +192,7 @@ export function DirectoryTree() {
         {onlyRoot ? (
           <EmptyState
             title="No wallets yet"
-            description="Create one, bring a browser wallet or Ledger, or watch any address."
+            className="py-5"
             action={
               <>
                 <Button size="sm" onClick={() => shell.openDialog({ kind: 'connect' })}>

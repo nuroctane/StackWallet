@@ -20,7 +20,7 @@ import {
   type TaxSettings,
 } from './model.js';
 import { units } from './exports.js';
-import { buildEvents, normHash } from './normalize.js';
+import { buildEvents, normHash, uniqueScopeAccounts } from './normalize.js';
 
 /**
  * The cost-basis engine. Everything is integer arithmetic: amounts in base
@@ -155,7 +155,9 @@ export function buildReport(input: ReportInput): TaxReport {
   const j = jurisdiction(settings.jurisdiction);
   const period = taxYearRange(j, settings.year);
   const inPeriod = (t: number) => t >= period.startMs && t < period.endMs;
-  const accounts = input.accounts.filter((a) => settings.includeTestnets || !a.testnet);
+  const accounts = uniqueScopeAccounts(
+    input.accounts.filter((a) => settings.includeTestnets || !a.testnet),
+  );
   const accountIds = new Set(accounts.map((a) => a.accountId));
   const histories = input.histories.filter((h) => accountIds.has(h.accountId));
   const events = buildEvents(accounts, histories, input.overrides);
@@ -188,7 +190,7 @@ export function buildReport(input: ReportInput): TaxReport {
     assetRef: string,
     amount: bigint,
     cost: bigint | null,
-    acquiredAtMs: number,
+    acquiredAtMs: number | null,
     eventId: string,
   ) => {
     if (amount <= 0n) return;
@@ -205,6 +207,11 @@ export function buildReport(input: ReportInput): TaxReport {
     });
   };
 
+  const byAcquisition = (a: Lot, b: Lot) =>
+    (a.acquiredAtMs ?? Infinity) === (b.acquiredAtMs ?? Infinity)
+      ? 0
+      : (a.acquiredAtMs ?? Infinity) - (b.acquiredAtMs ?? Infinity);
+
   const take = (walletId: string, assetRef: string, amount: bigint): Slice[] => {
     const list = lotsFor(poolOf(walletId), assetRef);
     if (settings.method === 'acb') {
@@ -220,16 +227,17 @@ export function buildReport(input: ReportInput): TaxReport {
       }
     }
     const order = [...list];
-    if (settings.method === 'lifo') order.sort((a, b) => b.acquiredAtMs - a.acquiredAtMs);
+    if (settings.method === 'lifo') order.sort((a, b) => byAcquisition(b, a));
     else if (settings.method === 'hifo')
       order.sort((a, b) => {
+        if (a.cost === null && b.cost === null) return byAcquisition(a, b);
         if (a.cost === null || b.cost === null) return a.cost === null ? 1 : -1;
         // Compare unit costs without division: a.cost/a.amount vs b.cost/b.amount.
         const lhs = a.cost * b.amount;
         const rhs = b.cost * a.amount;
-        return lhs === rhs ? a.acquiredAtMs - b.acquiredAtMs : lhs > rhs ? -1 : 1;
+        return lhs === rhs ? byAcquisition(a, b) : lhs > rhs ? -1 : 1;
       });
-    else order.sort((a, b) => a.acquiredAtMs - b.acquiredAtMs);
+    else order.sort((a, b) => byAcquisition(a, b));
 
     const slices: Slice[] = [];
     let left = amount;
@@ -273,6 +281,20 @@ export function buildReport(input: ReportInput): TaxReport {
     }
   };
 
+  const enteredMoney = (event: TaxEvent, field: 'value' | 'basis') => {
+    const amount = event.override?.[field];
+    if (amount === undefined) return null;
+    const fiat = event.override?.[field === 'value' ? 'valueFiat' : 'basisFiat'];
+    if (fiat === settings.fiat) return toMicros(amount);
+    flag({
+      code: 'override-currency',
+      severity: 'blocker',
+      eventId: event.id,
+      message: `The saved ${field === 'value' ? 'value' : 'original cost'} is ${fiat ? `in ${fiat.toUpperCase()}` : 'missing its currency'}. Re-enter it in ${settings.fiat.toUpperCase()} to use it in this report.`,
+    });
+    return null;
+  };
+
   const dispose = (
     e: TaxEvent,
     walletId: string,
@@ -313,14 +335,23 @@ export function buildReport(input: ReportInput): TaxReport {
         chainId: e.chainId,
         removal,
       });
-      if (s.lot === null && inPeriod(at) && !removal)
+      if (s.cost === null && inPeriod(at) && !removal)
         flag({
           code: 'missing-basis',
           severity: 'blocker',
           eventId: e.id,
-          message: `${symbolOf(assetRef)} sold or spent beyond what this history shows was acquired${
-            settings.pooling === 'wallet' ? ' in this wallet' : ''
-          }. Basis is unproven, as on a 1099-DA with “basis not reported”: label the matching deposit “From my other account” and enter what you paid.`,
+          message: s.lot
+            ? `${symbolOf(assetRef)} was sold or spent from an acquisition with unknown cost. Review the original acquisition and enter its cost.`
+            : `${symbolOf(assetRef)} sold or spent beyond what this history shows was acquired${
+                settings.pooling === 'wallet' ? ' in this wallet' : ''
+              }. Review the matching deposit and enter its original cost.`,
+        });
+      if (s.cost !== null && s.acquiredAtMs === null && inPeriod(at) && !removal)
+        flag({
+          code: 'missing-acquisition-date',
+          severity: 'blocker',
+          eventId: e.id,
+          message: `The original acquisition date for ${symbolOf(assetRef)} is missing, so this disposal has no holding period.`,
         });
     });
   };
@@ -336,7 +367,7 @@ export function buildReport(input: ReportInput): TaxReport {
     if (e.timestampMs === null) {
       flag({
         code: 'no-timestamp',
-        severity: 'warn',
+        severity: e.status === 'pending' ? 'info' : 'blocker',
         eventId: e.id,
         message: 'The endpoint gave no time for this transaction, so it is left out of the books.',
       });
@@ -345,7 +376,7 @@ export function buildReport(input: ReportInput): TaxReport {
     const t = e.timestampMs;
     if (t >= period.endMs && holdingsAt === null)
       holdingsAt = [...pools.values()].flat().map((l) => ({ ...l }));
-    if (t >= period.endMs) break;
+    if (t >= period.endMs) continue;
     if (e.status === 'pending') {
       if (inPeriod(t))
         flag({
@@ -358,37 +389,32 @@ export function buildReport(input: ReportInput): TaxReport {
     }
     const here = inPeriod(t);
 
+    const moveAmounts = new Map<string, bigint>();
+    const moveKey = (accountId: string, assetRef: string) => `${accountId}|${assetRef}`;
     for (const m of e.moves) {
+      const fromKey = moveKey(m.fromAccountId, m.assetRef);
+      const toKey = moveKey(m.toAccountId, m.assetRef);
+      moveAmounts.set(fromKey, (moveAmounts.get(fromKey) ?? 0n) - m.amount);
+      moveAmounts.set(toKey, (moveAmounts.get(toKey) ?? 0n) + m.amount);
       const from = walletOfAccount.get(m.fromAccountId) as string;
       const to = walletOfAccount.get(m.toAccountId) as string;
       if (poolOf(from) === poolOf(to)) continue;
       for (const s of take(from, m.assetRef, m.amount))
-        addLot(to, m.assetRef, s.amount, s.cost, s.acquiredAtMs ?? t, s.lot?.eventId ?? e.id);
+        addLot(to, m.assetRef, s.amount, s.cost, s.acquiredAtMs, s.lot?.eventId ?? e.id);
     }
 
-    const net = new Map<string, { walletId: string; amount: bigint }[]>();
-    for (const l of e.legs) {
-      const list = net.get(l.assetRef) ?? [];
-      list.push({ walletId: l.walletId, amount: l.amount });
-      net.set(l.assetRef, list);
-    }
-    // Per wallet, after own-account moves cancel out.
-    const flows: { walletId: string; assetRef: string; amount: bigint }[] = [];
-    for (const [assetRef, list] of net) {
-      let total = list.reduce((s, x) => s + x.amount, 0n);
-      if (total === 0n) continue;
-      const sign = total > 0n ? 1n : -1n;
-      for (const x of list) {
-        if (total === 0n) break;
-        if (x.amount * sign <= 0n) continue;
-        const n = abs(x.amount) < abs(total) ? x.amount : total;
-        flows.push({ walletId: x.walletId, assetRef, amount: n });
-        total -= n;
-      }
-    }
+    // A transfer can share a transaction with an external payment. Apply each
+    // matched leg to its own account before assigning residuals to wallets.
+    const flows = e.legs
+      .map((l) => ({
+        walletId: l.walletId,
+        assetRef: l.assetRef,
+        amount: l.amount - (moveAmounts.get(moveKey(l.accountId, l.assetRef)) ?? 0n),
+      }))
+      .filter((l) => l.amount !== 0n);
     const ins = flows.filter((f) => f.amount > 0n);
     const outs = flows.filter((f) => f.amount < 0n);
-    const fixed = e.override?.value !== undefined ? toMicros(e.override.value) : null;
+    const fixed = flows.length > 0 ? enteredMoney(e, 'value') : null;
 
     for (const f of [...ins, ...outs])
       if (assetOf(f.assetRef)?.decimals === null && here)
@@ -402,29 +428,14 @@ export function buildReport(input: ReportInput): TaxReport {
     if (e.label === 'trade') {
       const inVals = ins.map((f) => valueOf(f.assetRef, f.amount, t));
       const outVals = outs.map((f) => valueOf(f.assetRef, f.amount, t));
-      const sum = (xs: (bigint | null)[]) =>
-        xs.length > 0 && xs.every((x) => x !== null)
-          ? xs.reduce<bigint>((s, x) => s + (x as bigint), 0n)
-          : null;
-      const partial = (xs: (bigint | null)[]) =>
-        xs.some((x) => x !== null) ? xs.reduce<bigint>((s, x) => s + (x ?? 0n), 0n) : null;
-      const full = fixed ?? sum(inVals) ?? sum(outVals);
-      // With neither side fully priced, the larger priced part is a floor on the value.
-      const floor = [partial(inVals), partial(outVals)].reduce<bigint | null>(
-        (m, x) => (x !== null && (m === null || x > m) ? x : m),
-        null,
-      );
-      const value = full ?? floor;
+      const value = fixed ?? total(inVals) ?? total(outVals);
       values.set(e.id, value);
-      if (full === null && here)
+      if (value === null && here)
         flag({
           code: 'missing-price',
-          severity: value === null ? 'blocker' : 'warn',
+          severity: 'blocker',
           eventId: e.id,
-          message:
-            value === null
-              ? 'No market price for either side of this trade. Enter its value.'
-              : 'Only part of this trade has a market price, so its value is a lower bound. Enter its value.',
+          message: 'Neither side of this trade is fully priced. Enter the total trade value.',
         });
       const outParts = value === null ? outs.map(() => null) : allocate(value, outVals, outs);
       outs.forEach((f, i) =>
@@ -435,21 +446,24 @@ export function buildReport(input: ReportInput): TaxReport {
     } else {
       const inVals = ins.map((f) => valueOf(f.assetRef, f.amount, t));
       const inParts = fixed !== null ? allocate(fixed, inVals, ins) : inVals;
+      const basisOverride =
+        ins.length && (e.label === 'transfer-in' || e.label === 'gift-in')
+          ? enteredMoney(e, 'basis')
+          : null;
+      const basisParts = basisOverride !== null ? allocate(basisOverride, inVals, ins) : [];
       ins.forEach((f, i) => {
         const v = inParts[i] ?? null;
         if (e.label === 'transfer-in' || e.label === 'gift-in') {
-          const basis =
-            e.override?.basis !== undefined
-              ? (allocate(toMicros(e.override.basis), inVals, ins)[i] ?? null)
-              : null;
-          const acquired = e.override?.acquiredAtMs ?? t;
+          const basis = basisParts[i] ?? null;
+          const originalDate = e.override?.acquiredAtMs;
+          const acquired = originalDate !== undefined && originalDate <= t ? originalDate : null;
           addLot(f.walletId, f.assetRef, f.amount, basis, acquired, e.id);
-          if (basis === null && here)
+          if (here && (basis === null || acquired === null))
             flag({
-              code: 'missing-basis',
+              code: basis === null ? 'missing-basis' : 'missing-acquisition-date',
               severity: 'warn',
               eventId: e.id,
-              message: `${LABEL_TEXT[e.label]}: enter the original cost and date of these ${symbolOf(f.assetRef)}, or a later sale reports its basis as missing.`,
+              message: `${LABEL_TEXT[e.label]}: enter the original cost and acquisition date for these ${symbolOf(f.assetRef)}. The date must be on or before the deposit.`,
             });
           return;
         }
@@ -457,7 +471,7 @@ export function buildReport(input: ReportInput): TaxReport {
         if (v === null && here)
           flag({
             code: 'missing-price',
-            severity: 'warn',
+            severity: INCOME_LABELS.has(e.label) ? 'blocker' : 'warn',
             eventId: e.id,
             message: `No market price for ${symbolOf(f.assetRef)} at this time. Enter the value received.`,
           });
@@ -494,6 +508,13 @@ export function buildReport(input: ReportInput): TaxReport {
     if (e.fee) {
       const v = valueOf(e.fee.assetRef, e.fee.amount, t);
       if (here && v !== null) feeTotal += v;
+      if (here && v === null && settings.fees === 'dispose')
+        flag({
+          code: 'missing-price',
+          severity: 'blocker',
+          eventId: e.id,
+          message: `The ${symbolOf(e.fee.assetRef)} network fee has no market price, so its disposal proceeds are unknown.`,
+        });
       dispose(
         e,
         e.fee.walletId,
@@ -508,7 +529,7 @@ export function buildReport(input: ReportInput): TaxReport {
     if (e.feeUnknown && here)
       flag({
         code: 'unknown-fee',
-        severity: 'info',
+        severity: 'warn',
         eventId: e.id,
         message: 'The endpoint did not report this fee; the value moved may be understated.',
       });
@@ -544,7 +565,7 @@ export function buildReport(input: ReportInput): TaxReport {
     else if (!h.complete)
       flag({
         code: 'history-incomplete',
-        severity: 'warn',
+        severity: 'blocker',
         accountId: a.accountId,
         message: `${a.walletName} · ${a.chainName}: only the newest records were read. Older acquisitions may be missing, which shows up as missing basis.`,
       });
@@ -577,7 +598,7 @@ export function buildReport(input: ReportInput): TaxReport {
       const decimals = assetOf(b.assetRef)?.decimals ?? null;
       flag({
         code: 'balance-mismatch',
-        severity: 'warn',
+        severity: 'blocker',
         accountId: a.accountId,
         message: `${a.walletName} · ${a.chainName}: the history adds up to ${units(replayed, decimals)} ${symbolOf(b.assetRef)}, but the chain holds ${units(held, decimals)}. Something moved that the history does not show (a reward, rebase, bridge deposit or contract effect), so lots and gains for this asset may be off. Add the missing movement by hand or treat the gap as a deposit.`,
       });
@@ -600,8 +621,9 @@ export function buildReport(input: ReportInput): TaxReport {
     };
     h.amount += l.amount;
     h.cost = h.cost === null || l.cost === null ? null : h.cost + l.cost;
-    h.earliestAtMs =
-      h.earliestAtMs === null ? l.acquiredAtMs : Math.min(h.earliestAtMs, l.acquiredAtMs);
+    if (l.acquiredAtMs !== null)
+      h.earliestAtMs =
+        h.earliestAtMs === null ? l.acquiredAtMs : Math.min(h.earliestAtMs, l.acquiredAtMs);
     h.lots += 1;
     holdMap.set(key, h);
   }
@@ -612,6 +634,20 @@ export function buildReport(input: ReportInput): TaxReport {
 
   const periodDisposals = disposals.filter((d) => inPeriod(d.disposedAtMs));
   const sales = periodDisposals.filter((d) => !d.removal);
+  if (sales.length && j.id === 'us' && settings.year >= 2025 && settings.pooling === 'universal')
+    flag({
+      code: 'pooling-rule',
+      severity: 'blocker',
+      message:
+        'This US report combines lots across wallets. Use per-wallet matching for reporting years from 2025 onward.',
+    });
+  if (sales.length && j.id === 'us' && settings.method !== 'fifo')
+    flag({
+      code: 'method-approximation',
+      severity: 'warn',
+      message:
+        'This matching method is an estimate. Confirm the selected lots against your contemporaneous specific-identification records.',
+    });
   const summary: Summary = {
     fiat: settings.fiat,
     proceeds: 0n,
@@ -678,11 +714,15 @@ export function buildReport(input: ReportInput): TaxReport {
 
   const order = { blocker: 0, warn: 1, info: 2 } as const;
   issues.sort((a, b) => order[a.severity] - order[b.severity]);
+  const flaggedEvents = new Set(issues.map((issue) => issue.eventId));
 
   return {
     settings,
     period: { ...period, label: taxYearLabel(j, settings.year) },
     events: periodEvents,
+    outsidePeriodReview: events.filter(
+      (e) => flaggedEvents.has(e.id) && (e.timestampMs === null || !inPeriod(e.timestampMs)),
+    ),
     values,
     disposals: periodDisposals,
     income,

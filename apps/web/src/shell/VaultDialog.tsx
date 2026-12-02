@@ -274,7 +274,7 @@ function SessionMethods({ busy }: { busy: boolean }) {
   const toasts = useToasts();
   const { slots } = useVaultView(vault);
   const ids = { pass: useId(), pin: useId(), label: useId() };
-  const [adding, setAdding] = useState<null | 'pin' | 'passkey'>(null);
+  const [adding, setAdding] = useState<null | 'pin' | 'passkey' | 'security-key'>(null);
   const [pass, setPass] = useState('');
   const [pin, setPin] = useState('');
   const [label, setLabel] = useState(defaultPasskeyLabel());
@@ -290,9 +290,19 @@ function SessionMethods({ busy }: { busy: boolean }) {
   const add = async (e: FormEvent) => {
     e.preventDefault();
     const r =
-      adding === 'pin' ? await vault.addPin(pass, pin) : await vault.addPasskey(pass, label.trim());
+      adding === 'pin'
+        ? await vault.addPin(pass, pin)
+        : await vault.addPasskey(
+            pass,
+            label.trim(),
+            adding === 'security-key' ? 'cross-platform' : undefined,
+          );
     if (!r.ok) {
-      setError(/passphrase|decrypt|auth/i.test(r.error) ? 'Wrong passphrase' : r.error);
+      setError(
+        /wrong passphrase|incorrect passphrase|decrypt|authentication failed/i.test(r.error)
+          ? 'Wrong passphrase'
+          : r.error,
+      );
       setPass('');
       return;
     }
@@ -349,15 +359,35 @@ function SessionMethods({ busy }: { busy: boolean }) {
           <Button
             size="sm"
             variant="ghost"
-            onClick={() => setAdding('passkey')}
+            onClick={() => {
+              setLabel(defaultPasskeyLabel());
+              setAdding('passkey');
+            }}
             disabled={!passkeySupported()}
             title={passkeySupported() ? undefined : 'This browser has no WebAuthn'}
           >
             Add passkey…
           </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={!passkeySupported()}
+            onClick={() => {
+              setLabel('Security key');
+              setAdding('security-key');
+            }}
+          >
+            Add security key…
+          </Button>
         </div>
       ) : (
         <form onSubmit={(e) => void add(e)} className="flex flex-col gap-3">
+          {adding === 'security-key' && (
+            <p className="text-muted">
+              Connect or tap a FIDO2 security key with WebAuthn PRF support, such as a compatible
+              YubiKey. Keep your vault passphrase for recovery if you lose the key.
+            </p>
+          )}
           <Passphrase
             id={ids.pass}
             label="Vault passphrase"
@@ -407,7 +437,11 @@ function SessionMethods({ busy }: { busy: boolean }) {
                 busy || pass === '' || (adding === 'pin' ? pin.length !== 6 : label.trim() === '')
               }
             >
-              {adding === 'pin' ? 'Set PIN' : 'Create passkey'}
+              {adding === 'pin'
+                ? 'Set PIN'
+                : adding === 'security-key'
+                  ? 'Register security key'
+                  : 'Create passkey'}
             </Button>
           </div>
         </form>

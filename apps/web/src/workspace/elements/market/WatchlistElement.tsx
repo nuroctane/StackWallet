@@ -25,15 +25,15 @@ export function WatchlistElement(_: ElementBodyProps) {
   const anySource = settings.coingecko || settings.defillama;
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-2 overflow-auto p-3 text-[12px]">
+    <div
+      data-stack-fit={coins.length === 0 ? '' : undefined}
+      className="flex h-full min-h-0 flex-col gap-2 overflow-auto p-3 text-[12px]"
+    >
       {!anySource && (
         <p className="text-faint">All market sources are off; no prices are fetched.</p>
       )}
       {coins.length === 0 ? (
-        <p className="text-faint">
-          No mainnet coins held and nothing watched. Search below to watch a coin. Testnet coins
-          have no market price.
-        </p>
+        <p className="text-faint">Search to watch a coin. Testnet coins have no market price.</p>
       ) : (
         <table className="w-full table-fixed border-collapse tabular-nums">
           <thead className="text-left text-[11px] text-faint">
@@ -42,7 +42,9 @@ export function WatchlistElement(_: ElementBodyProps) {
               <th className="w-[22%] py-1 text-right font-normal">price</th>
               <th className="w-[16%] py-1 text-right font-normal">24h</th>
               <th className="py-1 pl-3 font-normal">source</th>
-              <th className="w-[72px] py-1" />
+              <th className="w-[72px] py-1">
+                <span className="sr-only">Actions</span>
+              </th>
             </tr>
           </thead>
           <tbody className="divide-y divide-edge">
@@ -56,7 +58,7 @@ export function WatchlistElement(_: ElementBodyProps) {
                   </td>
                   <td className="py-1.5 text-right text-ink">{q ? fmtUsd(q.usd) : '—'}</td>
                   <td className="py-1.5 text-right text-muted">
-                    {q ? `${(q.change24hPct ?? 0) < 0 ? '▼' : '▲'} ${fmtPct(q.change24hPct)}` : '—'}
+                    {fmtPct(q?.change24hPct ?? null)}
                   </td>
                   <td className="truncate py-1.5 pl-3">
                     {q ? (
@@ -67,7 +69,12 @@ export function WatchlistElement(_: ElementBodyProps) {
                   </td>
                   <td className="py-1.5 text-right">
                     <span className="flex justify-end gap-1">
-                      <Button size="sm" variant="ghost" onClick={() => showCandles(c.id)}>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        aria-label={`Open ${c.symbol} chart`}
+                        onClick={() => showCandles(c.id)}
+                      >
                         chart
                       </Button>
                       {!c.held && (

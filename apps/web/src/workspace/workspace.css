@@ -78,8 +78,24 @@
 /* Stack mode frames sit in normal flow; the enter animation still applies. */
 .sw-pane-stacked {
   position: relative;
+  height: var(--sw-stack-height);
   transform: none;
   content-visibility: visible;
+}
+
+/* Short empty states can fit their content in the stack. A search result or
+   expanded help section still scrolls within the pane's usual height. */
+.sw-pane-stacked:not([data-fullscreen]):has(> .sw-pane-body > [data-stack-fit]) {
+  height: auto;
+  max-height: var(--sw-stack-height);
+}
+.sw-pane-stacked:not([data-fullscreen]) > .sw-pane-body > [data-stack-fit] {
+  height: auto;
+}
+.sw-pane-stacked:not([data-fullscreen])
+  > .sw-pane-body
+  > :is(.sw-embed-scroll, .sw-embed)[data-stack-fit] {
+  position: static;
 }
 
 /* `scale` composes with the positioning transform; animating `transform` would override it. */
@@ -392,6 +408,13 @@
     height: 44px;
   }
 }
+.sw-workspace-actions,
+.sw-workspace-tools {
+  display: contents;
+}
+.sw-workspace-core-compact {
+  display: none;
+}
 @media (max-width: 799px) {
   .sw-workspace-topbar {
     height: auto;
@@ -399,20 +422,56 @@
     padding: 6px 8px;
     gap: 4px;
   }
-  .sw-workspace-topbar > button {
+  :is(.sw-workspace-actions, .sw-workspace-tools) > button {
     min-height: 32px;
     flex-shrink: 0;
   }
-  .sw-workspace-topbar > button[aria-label='search'] {
+  .sw-workspace-actions > button[aria-label='search'] {
     width: auto;
     flex: 1 1 100px;
   }
-  .sw-workspace-topbar > .ml-auto {
+  .sw-workspace-tools > .sw-workspace-vault {
     margin-left: 0;
   }
 }
+@media (max-width: 480px) {
+  .sw-workspace-topbar {
+    flex-flow: column nowrap;
+    align-items: stretch;
+  }
+  .sw-workspace-actions,
+  .sw-workspace-tools {
+    display: flex;
+    min-width: 0;
+    align-items: center;
+    gap: 4px;
+  }
+  :is(.sw-workspace-actions, .sw-workspace-tools) > button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .sw-workspace-actions > .sw-lock-btn {
+    justify-content: center;
+  }
+  .sw-workspace-actions > button[aria-label='search'] {
+    min-width: 44px;
+    flex: 1 1 auto;
+  }
+  .sw-workspace-tools > .sw-workspace-vault {
+    margin-left: auto;
+    flex-shrink: 1;
+  }
+  .sw-workspace-layout-label,
+  .sw-workspace-search-key,
+  .sw-workspace-core-label {
+    display: none;
+  }
+  .sw-workspace-core-compact {
+    display: inline;
+  }
+}
 @media (pointer: coarse) {
-  .sw-workspace-topbar > button {
+  :is(.sw-workspace-actions, .sw-workspace-tools) > button {
     min-height: 44px;
   }
 }

@@ -1,4 +1,4 @@
-import { createElement, memo, useCallback } from 'react';
+import { createElement, memo, useCallback, type CSSProperties } from 'react';
 
 import { Chip } from '@stackwallet/ui';
 import { isTypingTarget } from '../shell/ShellContext.js';
@@ -69,7 +69,7 @@ const StackPane = memo(function StackPane({ pane, def }: StackPaneProps) {
       style={
         pane.fullscreen
           ? { height: '100%', minHeight: 0, flex: '1 1 0' }
-          : { height: Math.max(260, pane.h) + 44 }
+          : ({ '--sw-stack-height': `${Math.max(260, pane.h) + 44}px` } as CSSProperties)
       }
     >
       <div className="sw-pane-title">

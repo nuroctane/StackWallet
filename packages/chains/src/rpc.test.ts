@@ -478,6 +478,35 @@ describe('fetchJsonRpc / fetchJson', () => {
     );
   });
 
+  it.each([
+    { id: 2, result: '0x10' },
+    { id: '1', result: '0x10' },
+    { result: '0x10' },
+    { id: 1 },
+    { id: 1, result: null, error: { code: -32601, message: 'missing method' } },
+    { id: 2, error: { code: -32601, message: 'missing method' } },
+  ])('rejects a malformed or unrelated JSON-RPC reply %#', async (reply) => {
+    const fetch: typeof globalThis.fetch = async () => jsonResponse({ jsonrpc: '2.0', ...reply });
+    await expect(fetchJsonRpc('https://a.example', 'x', [], { fetch })).rejects.toBeInstanceOf(
+      MalformedResponseError,
+    );
+  });
+
+  it('keeps RPC URL credentials out of error messages', async () => {
+    const url = 'https://user:password@a.example/path-key?token=query-key';
+    const fetch: typeof globalThis.fetch = async () =>
+      jsonResponse({ jsonrpc: '2.0', id: 1, error: { code: -32000, message: `Failed at ${url}` } });
+    await expect(fetchJsonRpc(url, 'x', [], { fetch })).rejects.toMatchObject({
+      message: 'json-rpc error -32000 from https://a.example: Failed at https://a.example',
+    });
+    const failure = new RpcFailoverError('eip155:1', [
+      { url, error: new Error(`Failed at ${url}`) },
+    ]);
+    expect(failure.message).toBe(
+      'all 1 rpc endpoint(s) for eip155:1 failed: https://a.example (Error: Failed at https://a.example)',
+    );
+  });
+
   it('aborts on timeout', async () => {
     const hanging: typeof fetch = (_input, init) =>
       new Promise((_resolve, reject) => {
@@ -540,6 +569,22 @@ describe('fetchJsonRpcBatch', () => {
     ).rejects.toThrow(/exceeds/);
     await expect(fetchJsonRpcBatch('https://a.example', [], { fetch: single })).resolves.toEqual(
       [],
+    );
+  });
+
+  it.each([
+    { id: 1 },
+    { id: 1, result: null, error: { code: -32601, message: 'missing method' } },
+    { id: 2, result: null },
+    { id: 3, result: null },
+  ])('rejects an invalid batch entry %#', async (entry) => {
+    const fetch: typeof globalThis.fetch = async () =>
+      jsonResponse([
+        { jsonrpc: '2.0', ...entry },
+        { jsonrpc: '2.0', id: 2, result: null },
+      ]);
+    await expect(fetchJsonRpcBatch('https://a.example', calls, { fetch })).rejects.toBeInstanceOf(
+      MalformedResponseError,
     );
   });
 });

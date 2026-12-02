@@ -158,7 +158,7 @@ export function PortfolioElement({ pane, setProps }: ElementBodyProps) {
             ))}
           </Select>
         </div>
-        <p role="status" aria-live="polite" className="text-muted tabular-nums">
+        <p className="text-muted tabular-nums">
           {hovered
             ? `${new Date(hovered.t).toLocaleString()} · ${hovered.complete ? fmtUsd(hovered.usd) : 'no price for every held asset at this moment'}`
             : complete.length > 1

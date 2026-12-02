@@ -176,6 +176,14 @@ export function HoldingsElement({ pane, width, height }: ElementBodyProps) {
     [now],
   );
 
+  if (state.accounts.length === 0) {
+    return (
+      <p data-stack-fit className="p-3 text-[12px] text-muted">
+        No accounts yet.
+      </p>
+    );
+  }
+
   if (width < 640 || readable)
     return (
       <div className="h-full overflow-auto p-3 text-[12px]" aria-label="Holdings">
@@ -188,11 +196,7 @@ export function HoldingsElement({ pane, width, height }: ElementBodyProps) {
             Return to table
           </button>
         )}
-        {rows.length === 0 && (
-          <p className="text-faint">
-            {state.accounts.length === 0 ? 'no accounts yet' : 'nothing matches the filter'}
-          </p>
-        )}
+        {rows.length === 0 && <p className="text-faint">Nothing matches the filter.</p>}
         {rows.map((r) => (
           <details key={r.key} className="border-b border-edge py-2">
             <summary className="cursor-pointer break-words leading-relaxed">
@@ -277,7 +281,7 @@ export function HoldingsElement({ pane, width, height }: ElementBodyProps) {
         rowAge={(r) =>
           now - r.fetchedAtMs < 2_000 ? 0 : now - r.fetchedAtMs < 6_000 ? 1 : undefined
         }
-        emptyLabel={state.accounts.length === 0 ? 'no accounts yet' : 'nothing matches the filter'}
+        emptyLabel="nothing matches the filter"
       />
       <button
         type="button"

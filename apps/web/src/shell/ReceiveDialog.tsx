@@ -95,11 +95,15 @@ function ReceiveBody({ walletId }: { walletId: string }) {
   const account = accounts.find((a) => a.id === accountId) ?? accounts[0];
   if (!account) return <p className="p-4 text-[12px] text-faint">This wallet has no accounts.</p>;
   const chain = findChain(registry, account.chainId);
-  const copy = () =>
-    void navigator.clipboard
-      .writeText(account.address)
-      .then(() => toasts.push('Address copied'))
-      .catch(() => toasts.push('Clipboard unavailable', 'danger'));
+  const network = chain?.name ?? account.chainId;
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(account.address);
+      toasts.push(`${network} address copied`);
+    } catch {
+      toasts.push('Clipboard unavailable. Select and copy the address above.', 'danger');
+    }
+  };
 
   return (
     <div className="flex flex-col gap-4 p-4">
@@ -114,11 +118,11 @@ function ReceiveBody({ walletId }: { walletId: string }) {
         </Select>
       </Field>
       <p className="text-[12px] text-muted">
-        Send only <span className="text-ink">{chain?.name ?? account.chainId}</span> assets
+        Send only <span className="text-ink">{network}</span> assets
         {chain?.testnet ? ' (a testnet; its coins have no value)' : ''} to this address.
       </p>
-      <div className="mx-auto w-[220px]">
-        <QrCode text={account.address} />
+      <div className="mx-auto w-full max-w-[220px]">
+        <QrCode text={account.address} label={`${network} receive address QR code`} />
       </div>
       <code className="rounded-sw-sm border border-edge bg-paper p-2 text-center font-mono text-[12px] break-all text-ink select-all">
         {account.address}
@@ -139,7 +143,11 @@ function ReceiveBody({ walletId }: { walletId: string }) {
         </p>
       )}
       <div className="flex justify-end">
-        <Button variant="primary" onClick={copy}>
+        <Button
+          variant="primary"
+          onClick={() => void copy()}
+          aria-label={`Copy ${network} address`}
+        >
           Copy address
         </Button>
       </div>

@@ -17,6 +17,25 @@ export function normAddress(chainId: string, address: string): string {
   return caseless(chainId) ? address.toLowerCase() : address;
 }
 
+/** One on-chain address can appear in several directory wallets. Prefer the signing wallet. */
+export function uniqueScopeAccounts(accounts: readonly ScopeAccount[]): ScopeAccount[] {
+  const byAddress = new Map<string, ScopeAccount>();
+  for (const account of accounts) {
+    const key = `${account.chainId}|${normAddress(account.chainId, account.address)}`;
+    const current = byAddress.get(key);
+    const watch = account.walletKind === 'watch';
+    const currentWatch = current?.walletKind === 'watch';
+    if (
+      !current ||
+      (currentWatch && !watch) ||
+      (currentWatch === watch && account.accountId < current.accountId)
+    ) {
+      byAddress.set(key, account);
+    }
+  }
+  return [...byAddress.values()];
+}
+
 export function normHash(chainId: string, hash: string): string {
   return chainId.startsWith('solana:') || chainId.startsWith('bip122:') ? hash : hash.toLowerCase();
 }
@@ -87,8 +106,9 @@ export function buildEvents(
   histories: readonly AccountHistory[],
   overrides: Overrides,
 ): TaxEvent[] {
-  const byId = new Map(accounts.map((a) => [a.accountId, a]));
-  const owned = new Set(accounts.map((a) => `${a.chainId}|${normAddress(a.chainId, a.address)}`));
+  const unique = uniqueScopeAccounts(accounts);
+  const byId = new Map(unique.map((a) => [a.accountId, a]));
+  const owned = new Set(unique.map((a) => `${a.chainId}|${normAddress(a.chainId, a.address)}`));
   const groups = new Map<string, Group>();
 
   for (const h of histories) {

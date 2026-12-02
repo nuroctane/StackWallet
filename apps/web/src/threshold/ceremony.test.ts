@@ -452,7 +452,22 @@ describe.skipIf(!built)('threshold wallets across browsers', () => {
     const [acc] = await shareKey(a, [b, c], 'secp256k1-tr', 2);
     const crashing: ThresholdOps = {
       ...opsFor(d.vault, d.local.id),
-      thresholdFinishReshare: async () => ({ ok: false, error: 'stopped before sealing' }),
+      thresholdFinishReshare: async () => {
+        // Drop the newcomer after the remaining devices reach the state being reconciled.
+        await expect
+          .poll(
+            async () => {
+              const [hub, helper] = await Promise.all([
+                a.vault.thresholdShareFingerprint('w'),
+                b.vault.thresholdShareFingerprint('w'),
+              ]);
+              return hub.pending && helper.pending;
+            },
+            { timeout: 10_000 },
+          )
+          .toBe(true);
+        return { ok: false, error: 'stopped before sealing' };
+      },
     };
     const first = await replace(a, [b], d, c, acc, { freshOps: crashing });
     expect(first.every((o) => o.status === 'rejected')).toBe(true);

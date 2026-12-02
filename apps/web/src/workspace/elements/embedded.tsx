@@ -7,6 +7,21 @@ import './elements.css';
  * glass Panel; the stylesheet flattens that chrome so the pane frame is the
  * only edge and the panel header shrinks to a toolbar.
  */
-export function Embedded({ children, padded = false }: { children: ReactNode; padded?: boolean }) {
-  return <div className={`sw-embed${padded ? ' sw-embed-padded' : ''}`}>{children}</div>;
+export function Embedded({
+  children,
+  padded = false,
+  stackFit = false,
+}: {
+  children: ReactNode;
+  padded?: boolean;
+  stackFit?: boolean;
+}) {
+  return (
+    <div
+      className={`sw-embed${padded ? ' sw-embed-padded' : ''}`}
+      data-stack-fit={stackFit ? '' : undefined}
+    >
+      {children}
+    </div>
+  );
 }

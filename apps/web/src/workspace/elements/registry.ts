@@ -132,7 +132,8 @@ export const registry: ElementRegistry = {
   terrain: def({
     kind: 'terrain',
     title: 'workspace activity',
-    hint: 'Local app events by day: wallet edits, device changes, layout edits and balance refreshes. Drag to turn and tilt; pinch to zoom. No on-chain transaction counts.',
+    hint: 'Local activity by day',
+    keywords: ['terrain', 'layout edits', 'balance refreshes'],
     defaultSize: elementDefaults.terrain,
     defaultProps: { weeks: 26, view: 'terrain' },
     scope: (p) => [{ label: `${p.props['weeks'] ?? 26}w` }],
@@ -153,14 +154,15 @@ export const registry: ElementRegistry = {
   activityLog: def({
     kind: 'activityLog',
     title: 'workspace event log',
-    hint: 'Timestamped local instance events matching the workspace activity terrain: wallet directory, balances, devices, layouts, ceremonies and signing-request events. Includes readable daily totals for older history.',
+    hint: 'Local events and daily totals',
+    keywords: ['signing requests', 'ceremonies', 'device history'],
     defaultSize: elementDefaults.activityLog,
     body: ActivityLogElement,
   }),
   ledger: def({
     kind: 'ledger',
     title: 'balance history',
-    hint: 'Native asset totals over time, recorded on this device after complete balance refreshes. Choose an asset and range in settings.',
+    hint: 'Local balance snapshots',
     defaultSize: elementDefaults.ledger,
     defaultProps: { range: '30d' },
     scope: (p) => [{ label: String(p.props['range'] ?? '30d'), tone: 'warm' }],
@@ -184,7 +186,8 @@ export const registry: ElementRegistry = {
   transactions: def({
     kind: 'transactions',
     title: 'transaction history',
-    hint: 'Wallet transactions across every chain family with a public indexer; families without one say what they cannot cover. Local signing records plus paginated public-chain reads; source and coverage are always shown.',
+    hint: 'On-chain activity and local signing',
+    keywords: ['public indexer', 'transaction coverage'],
     defaultSize: elementDefaults.transactions,
     defaultProps: { walletId: '' },
     settings: [
@@ -241,7 +244,8 @@ export const registry: ElementRegistry = {
   agent: def({
     kind: 'agent',
     title: 'agent',
-    hint: 'bring-your-own-key model; reads granted wallets, proposes into the approval queue',
+    hint: 'Wallet assistant with approvals',
+    keywords: ['model', 'bring your own key', 'API provider'],
     defaultSize: elementDefaults.agent,
     minSize: { w: 320, h: 280 },
     defaultProps: { provider: 'anthropic', model: '' },
@@ -250,7 +254,7 @@ export const registry: ElementRegistry = {
   automations: def({
     kind: 'automations',
     title: 'automations',
-    hint: 'scheduled and balance-triggered transfers, each one a proposal you approve',
+    hint: 'Scheduled and balance-based proposals',
     defaultSize: elementDefaults.automations,
     minSize: { w: 320, h: 240 },
     body: AutomationsElement,
@@ -258,7 +262,7 @@ export const registry: ElementRegistry = {
   watchlist: def({
     kind: 'watchlist',
     title: 'watchlist',
-    hint: 'prices and 24h change for held and watched coins, with sources shown',
+    hint: 'Quotes, sources and 24h change',
     defaultSize: elementDefaults.watchlist,
     minSize: { w: 360, h: 200 },
     body: WatchlistElement,
@@ -283,7 +287,7 @@ export const registry: ElementRegistry = {
   portfolio: def({
     kind: 'portfolio',
     title: 'portfolio',
-    hint: 'USD value over time and allocation, computed on this device',
+    hint: 'Value history and allocation',
     defaultSize: elementDefaults.portfolio,
     minSize: { w: 320, h: 280 },
     defaultProps: { days: 30 },
@@ -296,7 +300,7 @@ export const registry: ElementRegistry = {
   alerts: def({
     kind: 'alerts',
     title: 'price alerts',
-    hint: 'notify when a coin crosses a price or 24h change; never signs',
+    hint: 'Price and 24h change notifications',
     defaultSize: elementDefaults.alerts,
     minSize: { w: 320, h: 240 },
     body: AlertsElement,
@@ -304,7 +308,8 @@ export const registry: ElementRegistry = {
   tax: def({
     kind: 'tax',
     title: 'tax',
-    hint: 'cost basis, gains and income per tax year; review, then export xlsx, json or csv for CoinTracker, Blockpit, Koinly',
+    hint: 'Cost basis, gains, income and exports',
+    keywords: ['CSV', 'XLSX', 'JSON', 'CoinTracker', 'Blockpit', 'Koinly'],
     defaultSize: elementDefaults.tax,
     minSize: { w: 360, h: 320 },
     defaultProps: { tab: 'summary' },

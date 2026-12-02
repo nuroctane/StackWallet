@@ -9,12 +9,15 @@ import {
   priceFraction,
   valueMicros,
   exportCsv,
+  exportFileName,
   exportJson,
   exportXlsx,
   jurisdiction,
   money,
   resolveScope,
+  taxYearChoices,
   taxYearOf,
+  uniqueScopeAccounts,
   units,
   type AccountHistory,
   type AssetInfo,
@@ -200,6 +203,54 @@ describe('cost basis', () => {
 });
 
 describe('own wallets and missing basis', () => {
+  it('counts an address imported into two wallets once and attributes it to the signing wallet', () => {
+    const signer = account('signer', 'real-wallet', A);
+    const watch = {
+      ...account('watch', 'mirror-wallet', `0x${A.slice(2).toUpperCase()}`),
+      walletKind: 'watch',
+    };
+    const onAnotherChain = { ...watch, accountId: 'elsewhere', chainId: 'eip155:8453' };
+    expect(uniqueScopeAccounts([watch, signer, onAnotherChain])).toEqual([signer, onAnotherChain]);
+    const records = [tx(X, A, '2024-01-10', [[ETH, E]]), tx(A, X, '2025-06-01', [[ETH, -E]], 0n)];
+    const report = buildReport({
+      accounts: [watch, signer],
+      histories: [history('watch', records), history('signer', records)],
+      assets,
+      prices,
+      overrides: {},
+      settings: settings(),
+    });
+    expect(report.events[0]?.legs).toHaveLength(1);
+    expect(report.disposals.map((d) => [d.walletId, d.amount, $(d.cost)])).toEqual([
+      ['real-wallet', E, '1000.00'],
+    ]);
+    expect(report.readiness.history).toBe(1);
+  });
+
+  it('assigns the external residual to the wallet that actually sent it', () => {
+    const hash = '0x' + 'e'.repeat(64);
+    const r = buildReport({
+      accounts: [account('a', 'w1', A), account('b', 'w2', B), account('c', 'w3', X)],
+      histories: [
+        history('a', [
+          tx(X, A, '2024-01-10', [[ETH, E]]),
+          tx(A, B, '2025-03-01', [[ETH, -E]], 0n, hash),
+        ]),
+        history('b', [tx(A, B, '2025-03-01', [[ETH, E]], 0n, hash)]),
+        history('c', [
+          tx(B, X, '2024-06-01', [[ETH, E]]),
+          tx(X, A, '2025-03-01', [[ETH, -E]], 0n, hash),
+        ]),
+      ],
+      assets,
+      prices,
+      overrides: {},
+      settings: settings(),
+    });
+    expect(r.disposals.map((d) => [d.walletId, $(d.cost)])).toEqual([['w3', '2000.00']]);
+    expect(r.holdings.find((h) => h.walletId === 'w2')?.cost).toBe(1000_000000n);
+  });
+
   it('moves basis and date between two wallets in scope', () => {
     const hash = '0x' + 'f'.repeat(64);
     const r = buildReport({
@@ -252,6 +303,7 @@ describe('own wallets and missing basis', () => {
         [`eip155:1|${inbound.hash}`]: {
           label: 'transfer-in',
           basis: '800',
+          basisFiat: 'usd',
           acquiredAtMs: Date.UTC(2022, 0, 1),
         },
       },
@@ -259,6 +311,86 @@ describe('own wallets and missing basis', () => {
     });
     const sale = r.disposals.find((d) => d.label === 'send');
     expect([$(sale?.cost ?? null), sale?.term]).toEqual(['800.00', 'long']);
+  });
+
+  it('leaves the holding period unknown when the original date is missing or after the deposit', () => {
+    const inbound = tx(X, A, '2025-01-05', [[ETH, E]]);
+    for (const date of [undefined, day('2025-02-01')]) {
+      const r = buildReport({
+        accounts: [account('a', 'w1', A)],
+        histories: [history('a', [inbound, tx(A, X, '2025-03-01', [[ETH, -E]], 0n)])],
+        assets,
+        prices,
+        settings: settings(),
+        overrides: {
+          [`eip155:1|${inbound.hash}`]: {
+            label: 'transfer-in',
+            basis: '800',
+            basisFiat: 'usd',
+            acquiredAtMs: date,
+          },
+        },
+      });
+      expect(r.disposals[0]).toMatchObject({ acquiredAtMs: null, term: null, cost: 800_000000n });
+      expect(r.issues).toContainEqual(
+        expect.objectContaining({ code: 'missing-acquisition-date', severity: 'blocker' }),
+      );
+      expect(exportFileName(r, 'report', 'xlsx')).toContain('-draft-report.xlsx');
+    }
+  });
+
+  it('lets users review undated entries even when newer-year entries exist', () => {
+    const { timestampMs: _, ...undated } = tx(X, A, '2025-01-01', [[ETH, E]]);
+    const r = buildReport({
+      accounts: [account('a', 'w1', A)],
+      histories: [history('a', [undated, tx(X, A, '2026-01-01', [[ETH, E]])])],
+      assets,
+      prices,
+      overrides: {},
+      settings: settings(),
+    });
+    expect(r.outsidePeriodReview.map((e) => e.hash)).toEqual([undated.hash]);
+    expect(r.events).toEqual([]);
+    expect(r.summary.events).toBe(0);
+    expect(r.issues).toContainEqual(
+      expect.objectContaining({ code: 'no-timestamp', severity: 'blocker' }),
+    );
+  });
+
+  it('requires a matching currency for imported or previously entered amounts', () => {
+    const inbound = tx(X, A, '2025-01-05', [[ETH, E]]);
+    for (const basisFiat of ['eur', undefined] as const) {
+      const r = buildReport({
+        accounts: [account('a', 'w1', A)],
+        histories: [history('a', [inbound, tx(A, X, '2025-03-01', [[ETH, -E]], 0n)])],
+        assets,
+        prices,
+        settings: settings(),
+        overrides: {
+          [`eip155:1|${inbound.hash}`]: { label: 'transfer-in', basis: '800', basisFiat },
+        },
+      });
+      expect(r.disposals[0]?.cost).toBeNull();
+      expect(r.issues).toContainEqual(
+        expect.objectContaining({ code: 'override-currency', severity: 'blocker' }),
+      );
+    }
+  });
+});
+
+describe('tax year choices', () => {
+  it('uses all known history, fiscal-year boundaries, and the persisted selection', () => {
+    const profile = jurisdiction('uk');
+    const now = day('2026-12-01');
+    const choices = taxYearChoices(
+      profile,
+      [undefined, day('2019-04-05'), now + 60_000],
+      2026,
+      now,
+    );
+    expect(choices).toEqual([2026, 2025, 2024, 2023, 2022, 2021, 2020, 2019, 2018]);
+    expect(taxYearChoices(profile, [], 2025, now)).toEqual([2026, 2025, 2024, 2023]);
+    expect(taxYearChoices(profile, [], 2027, now)[0]).toBe(2027);
   });
 });
 
@@ -424,7 +556,7 @@ describe('dust, spam and every chain', () => {
     expect(r.holdings.find((h) => h.assetRef === SPAM)?.cost).toBe(0n);
   });
 
-  it('a partly priced trade uses the priced part as a floor and says so', () => {
+  it('a partly priced trade leaves proceeds and acquired basis unresolved', () => {
     const OTHER = 'eip155:1:erc20:0x' + 'f'.repeat(40);
     const r = run([
       tx(
@@ -440,8 +572,9 @@ describe('dust, spam and every chain', () => {
       ),
     ]);
     const sale = r.disposals.find((d) => d.assetRef === OTHER);
-    expect($(sale?.proceeds ?? null)).toBe('3000.00');
-    expect(r.issues.find((i) => i.code === 'missing-price')?.severity).toBe('warn');
+    expect(sale?.proceeds).toBeNull();
+    expect(r.holdings.find((h) => h.assetRef === USDC)?.cost).toBeNull();
+    expect(r.issues.find((i) => i.code === 'missing-price')?.severity).toBe('blocker');
   });
 
   it('flags a history that does not add up to the live balance', () => {

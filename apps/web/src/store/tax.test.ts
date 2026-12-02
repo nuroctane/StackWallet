@@ -436,6 +436,27 @@ describe('TaxStore', () => {
     expect(() => b.importOverrides('{"overrides":{}}')).toThrow();
   });
 
+  it('keeps independently entered currencies through setting changes and export', () => {
+    const store = new TaxStore(memory(), async () => []);
+    store.setSettings({ fiat: 'usd' });
+    store.review('eip155:1|0x1', { value: '100' });
+    store.setSettings({ fiat: 'eur' });
+    store.review('eip155:1|0x1', { basis: '60' });
+    const imported = new TaxStore(memory(), async () => []);
+    imported.importOverrides(store.exportOverrides());
+    expect(imported.getSnapshot().overrides['eip155:1|0x1']).toEqual({
+      value: '100',
+      valueFiat: 'usd',
+      basis: '60',
+      basisFiat: 'eur',
+    });
+    imported.review('eip155:1|0x1', { value: undefined });
+    expect(imported.getSnapshot().overrides['eip155:1|0x1']).toEqual({
+      basis: '60',
+      basisFiat: 'eur',
+    });
+  });
+
   it('ignores corrupt storage', () => {
     const store = new TaxStore(
       memory({ [TAX_PREFS_KEY]: '{nope', [TAX_OVERRIDES_KEY]: '[1]' }),

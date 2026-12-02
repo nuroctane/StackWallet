@@ -312,6 +312,10 @@ export function TerrainElement({ pane, setProps }: ElementBodyProps) {
   }, [cells, geometry, width, height, hovered, themeEpoch]);
 
   const release = (id: number) => pointers.current.delete(id);
+  const selectDay = (step: number) => {
+    const current = hovered ? cells.indexOf(hovered) : cells.length - 1;
+    setHovered(cells[Math.max(0, Math.min(cells.length - 1, current + step))] ?? null);
+  };
   return (
     <div className="grid h-full min-h-0 min-w-0 grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden">
       <div className="flex shrink-0 flex-wrap items-center gap-2 px-2 py-1 text-[10px] text-faint">
@@ -372,14 +376,8 @@ export function TerrainElement({ pane, setProps }: ElementBodyProps) {
               const dx = e.key === 'ArrowLeft' ? -20 : e.key === 'ArrowRight' ? 20 : 0;
               const dy = e.key === 'ArrowUp' ? -15 : e.key === 'ArrowDown' ? 15 : 0;
               next = moveCamera(camera, dx, dy, e.shiftKey);
-            } else if (e.key === '[' || e.key === ']') {
-              const current = hovered ? cells.indexOf(hovered) : cells.length - 1;
-              setHovered(
-                cells[
-                  Math.max(0, Math.min(cells.length - 1, current + (e.key === '[' ? -1 : 1)))
-                ] ?? null,
-              );
-            } else return;
+            } else if (e.key === '[' || e.key === ']') selectDay(e.key === '[' ? -1 : 1);
+            else return;
             e.preventDefault();
             e.stopPropagation();
             setCamera(next);
@@ -422,19 +420,44 @@ export function TerrainElement({ pane, setProps }: ElementBodyProps) {
           </div>
         )}
       </div>
-      <div
-        className="shrink-0 px-2 py-1 text-[11px] break-words text-muted"
-        aria-live={focused ? 'polite' : 'off'}
-      >
-        {showLog
-          ? 'Local workspace event log'
-          : hovered
-            ? hovered.dayKey + ' · ' + hovered.n + ' local events'
-            : 'Drag to turn · shift-drag to pan · pinch / wheel to zoom'}
-        <span className="block text-faint">
-          {cells.reduce((sum, c) => sum + c.n, 0).toLocaleString()} local events · {cells.length}{' '}
-          days
-        </span>
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 px-2 py-1 text-[11px] break-words text-muted">
+        <div>
+          <span aria-live={focused ? 'polite' : 'off'}>
+            {showLog
+              ? 'Local workspace event log'
+              : hovered
+                ? hovered.dayKey + ' · ' + hovered.n + ' local events'
+                : 'Drag to turn · shift-drag to pan · pinch / wheel to zoom'}
+          </span>
+          <span className="block text-faint">
+            {cells.reduce((sum, c) => sum + c.n, 0).toLocaleString()} local events · {cells.length}{' '}
+            days
+          </span>
+        </div>
+        {!showLog && cells.length > 1 && (
+          <div
+            className="flex gap-1"
+            onFocus={() => setFocused(true)}
+            onBlur={() => setFocused(false)}
+          >
+            <button
+              type="button"
+              aria-label="Previous activity day"
+              className="size-11 rounded-sw-sm border border-edge hover:bg-hover"
+              onClick={() => selectDay(-1)}
+            >
+              ←
+            </button>
+            <button
+              type="button"
+              aria-label="Next activity day"
+              className="size-11 rounded-sw-sm border border-edge hover:bg-hover"
+              onClick={() => selectDay(1)}
+            >
+              →
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

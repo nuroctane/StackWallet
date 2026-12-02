@@ -1,5 +1,4 @@
 import { useState, type ReactNode } from 'react';
-import type { Simulation } from '@stackwallet/chains';
 import { erc20Of } from '@stackwallet/chains-evm';
 import type { TxRecord, TxState } from '@stackwallet/core-client';
 import { Badge, Button, EmptyState, Input, LoadingWord, Panel, StatusDot } from '@stackwallet/ui';
@@ -9,6 +8,7 @@ import { useVaultView } from '../core/vault.js';
 import { findChain } from '../lib/chains.js';
 import { decodeCalldata, isUnlimitedApproval, type DecodedCall } from '../lib/decode.js';
 import { formatUnits, relativeTime } from '../lib/format.js';
+import { signingPreview, type PreviewWarning } from '../lib/signingPreview.js';
 import { useRegistry } from '../store/RegistryContext.js';
 import { approveAndSend, approveWithDevice } from '../store/txs.js';
 import { useDirectory } from '../store/persist.js';
@@ -101,8 +101,7 @@ function DecodedLine({ call, chainId }: { call: DecodedCall; chainId: string }) 
   if (call.kind === 'unknown') {
     return (
       <p className="text-[11px] text-danger">
-        Undecodable call ({call.selector}, {call.bytes} bytes). Nobody here can tell you what it
-        does.
+        Call details unavailable ({call.selector}, {call.bytes} bytes).
       </p>
     );
   }
@@ -113,7 +112,7 @@ function DecodedLine({ call, chainId }: { call: DecodedCall; chainId: string }) 
         <span key={a.name} className="flex gap-2 pl-3">
           <span className="w-[64px] shrink-0 text-faint">{a.name}</span>
           {a.type === 'address' ? (
-            <AddressLabel address={a.value} chainId={chainId} />
+            <AddressLabel address={a.value} chainId={chainId} full />
           ) : (
             <span className="font-mono text-ink">{a.value}</span>
           )}
@@ -138,6 +137,25 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
+function warningText(warning: PreviewWarning): string {
+  switch (warning.kind) {
+    case 'approvalGranted':
+      return `Spender ${warning.spender} can use ${warning.amount === 'unlimited' ? 'an unlimited amount' : `${warning.amount} base units`} of ${warning.assetRef}.`;
+    case 'contractUnverified':
+      return `Unverified contract ${warning.address}.`;
+    case 'destinationIsContract':
+      return 'The destination is a contract.';
+    case 'tokenHasTransferFee':
+      return `${warning.assetRef} charges a ${warning.bps / 100}% transfer fee.`;
+    case 'tokenHasTransferHook':
+      return `Transfers of ${warning.assetRef} run additional token program logic.`;
+    case 'highFee':
+      return 'The simulation estimates a high network fee.';
+    case 'other':
+      return warning.message;
+  }
+}
+
 function ApprovalCard({ tx }: { tx: TxRecord }) {
   const registry = useRegistry();
   const view = useVaultView(vault);
@@ -149,7 +167,12 @@ function ApprovalCard({ tx }: { tx: TxRecord }) {
   const directoryState = useDirectory();
   const i = tx.intent;
   const chain = findChain(registry, i.chainId);
-  const sim = (tx.simulation ?? null) as Simulation | null;
+  const preview = signingPreview(tx.simulation, tx.simulationOk);
+  const sim = preview.details;
+  const changes =
+    preview.status === 'simulated'
+      ? preview.details.assetDeltas.filter((delta) => !/^-?0+$/.test(delta.amount))
+      : [];
   const recipient =
     i.kind === 'transfer' || i.kind === 'contractCall'
       ? i.to
@@ -318,34 +341,59 @@ function ApprovalCard({ tx }: { tx: TxRecord }) {
           expired, propose again.
         </p>
       )}
-      {solana && sim && native && (
-        <Row label="fee">
-          <span className="font-mono text-[11px] text-muted">
-            {formatUnits(sim.fee.amount, native.decimals, native.decimals)} {native.symbol}{' '}
-            estimated
-          </span>
-        </Row>
-      )}
+      {solana &&
+        preview.status === 'simulated' &&
+        native &&
+        preview.details.fee.assetRef === `${i.chainId}:native` && (
+          <Row label="fee">
+            <span className="font-mono text-[11px] text-muted">
+              {formatUnits(preview.details.fee.amount, native.decimals, native.decimals)}{' '}
+              {native.symbol} estimated
+            </span>
+          </Row>
+        )}
       {genericFeeLabel && (
         <Row label="fee">
           <span className="font-mono text-[11px] text-muted">{genericFeeLabel}</span>
         </Row>
       )}
-      {sim && (
-        <Row label="changes">
-          <ul className="flex flex-col font-mono text-[11px]">
-            {sim.assetDeltas.map((d, n) => (
-              <li key={n} className={d.amount.startsWith('-') ? 'text-ink' : 'text-ok'}>
-                {d.assetRef === `${i.chainId}:native` && native
-                  ? `${d.amount.startsWith('-') ? '−' : '+'}${formatUnits(d.amount.replace('-', ''), native.decimals, native.decimals)} ${native.symbol}`
-                  : tokenStore.find(d.assetRef)
-                    ? `${formatUnits(d.amount, tokenStore.find(d.assetRef)!.decimals, tokenStore.find(d.assetRef)!.decimals)} ${tokenStore.find(d.assetRef)!.symbol}`
-                    : `${d.amount} · ${d.assetRef.split(':').slice(-1)[0]}`}
-              </li>
-            ))}
-          </ul>
-        </Row>
-      )}
+      <Row label="preview">
+        {preview.status === 'failed' ? (
+          <p className="text-[11px] text-danger break-words">
+            Simulation failed{sim?.error ? ` · ${sim.error}` : ''}
+          </p>
+        ) : preview.status === 'unavailable' ? (
+          <p className="text-[11px] text-muted">Simulation unavailable</p>
+        ) : changes.length === 0 ? (
+          <p className="text-[11px] text-muted">No asset changes reported by the simulation.</p>
+        ) : (
+          <>
+            <p className="text-[11px] text-muted">Expected asset changes</p>
+            <ul className="flex flex-col font-mono text-[11px]">
+              {changes.map(({ amount, assetRef }, index) => {
+                const outgoing = amount.startsWith('-');
+                const units = outgoing ? amount.slice(1) : amount;
+                const isNative = assetRef === `${i.chainId}:native`;
+                const token = isNative ? undefined : tokenStore.find(assetRef);
+                const asset = isNative ? native : token;
+                return (
+                  <li key={`${assetRef}-${index}`} className="flex gap-2 break-all">
+                    <span className={outgoing ? 'text-ink' : 'text-ok'}>
+                      {outgoing ? 'Out' : 'In'}
+                    </span>
+                    <span className="min-w-0">
+                      {asset
+                        ? `${formatUnits(units, asset.decimals, asset.decimals)} ${asset.symbol}`
+                        : `${units} base units · ${assetRef}`}
+                      {token && <code className="block text-faint">{token.address}</code>}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          </>
+        )}
+      </Row>
       {maxFee !== undefined && native && (
         <Row label="fee cap">
           <span className="font-mono text-[11px] text-muted">
@@ -353,16 +401,12 @@ function ApprovalCard({ tx }: { tx: TxRecord }) {
           </span>
         </Row>
       )}
-      {tx.simulationOk === false && (
-        <p className="text-[11px] text-danger">Simulation failed: {sim?.error ?? 'unknown'}</p>
-      )}
       {sim?.warnings.map((w, n) => (
-        <p key={n} className="text-[11px] text-warm">
-          {w.kind === 'other'
-            ? w.message
-            : w.kind === 'destinationIsContract'
-              ? 'The recipient is a contract.'
-              : w.kind}
+        <p
+          key={n}
+          className={`text-[11px] break-words ${w.kind === 'approvalGranted' && w.amount === 'unlimited' ? 'text-danger' : 'text-warm'}`}
+        >
+          {warningText(w)}
         </p>
       ))}
       {tx.decision?.decision === 'allow' && tx.decision.auditNotes.length > 0 && (

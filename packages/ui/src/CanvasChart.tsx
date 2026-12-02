@@ -463,6 +463,7 @@ export function CanvasChart({
   const layout = useRef<Layout | null>(null);
   const palette = useRef<Palette | null>(null);
   const hoverT = useRef<number | null>(null);
+  const spokenPoint = useRef<HTMLSpanElement>(null);
   // The live window. `null` means "fit the data"; a value means the user (or
   // a controlling parent) placed the window deliberately.
   const windowRef = useRef<Viewport | null>(viewport ?? null);
@@ -873,14 +874,17 @@ export function CanvasChart({
     // Keep the crosshair aligned to the fresh data if the pointer is still over the chart.
     drawOverlay(hoverT.current);
 
-    // Tell the parent when the window runs out of history so it can fetch more.
-    if (extent && interactiveRef.current) {
+    // A fitted window touches both edges by default. Only a window at one
+    // edge should ask the provider for more history.
+    if (w && extent && interactiveRef.current) {
       const nearLeft = tMin <= extent.tMin + span * 0.02;
       const nearRight = tMax >= extent.tMax - span * 0.02;
-      if (nearLeft && !edgeRef.current.left) fmt.current.onEdgeReach?.('left');
-      if (nearRight && !edgeRef.current.right) fmt.current.onEdgeReach?.('right');
-      edgeRef.current = { left: nearLeft, right: nearRight };
-    }
+      const leftEdge = nearLeft && !nearRight;
+      const rightEdge = nearRight && !nearLeft;
+      if (leftEdge && !edgeRef.current.left) fmt.current.onEdgeReach?.('left');
+      if (rightEdge && !edgeRef.current.right) fmt.current.onEdgeReach?.('right');
+      edgeRef.current = { left: leftEdge, right: rightEdge };
+    } else edgeRef.current = { left: false, right: false };
   }, [
     width,
     height,
@@ -915,17 +919,6 @@ export function CanvasChart({
     [scheduleDraw],
   );
 
-  // Cheap identity of the data: a change in count, span or last value means a redraw;
-  // intermediate edits that keep those equal are not expected from append-only feeds.
-  const signature = [...series, ...overlays]
-    .map((s) => {
-      const n = s.points.length;
-      const first = n > 0 ? (s.points[0] as Point).t : 0;
-      const last = n > 0 ? (s.points[n - 1] as Point) : null;
-      return `${s.id}:${s.kind ?? 'line'}:${s.color ?? ''}:${n}:${first}:${last?.t ?? 0}:${last?.v ?? 0}`;
-    })
-    .join('|');
-
   // A controlling parent owns the window; mirror it and redraw.
   const viewportKey = viewport ? `${viewport.t0}:${viewport.t1}` : viewport === null ? 'fit' : '';
   useEffect(() => {
@@ -939,7 +932,7 @@ export function CanvasChart({
 
   useEffect(() => {
     drawData();
-  }, [signature, themeEpoch, drawData, viewportKey, logScale]);
+  }, [series, overlays, themeEpoch, drawData, viewportKey, logScale, resetKey]);
 
   // Wheel zoom needs a non-passive listener; React's onWheel is passive since 17.
   useEffect(() => {
@@ -949,6 +942,7 @@ export function CanvasChart({
       const extent = extentRef.current;
       const L = layout.current;
       if (!extent || !L) return;
+      if (document.activeElement !== el) return;
       e.preventDefault();
       const base = windowRef.current ?? {
         t0: extent.tMin,
@@ -986,6 +980,8 @@ export function CanvasChart({
       onPointerMove(e);
       return;
     }
+    if (e.button !== 0) return;
+    wrapRef.current?.focus({ preventScroll: true });
     e.currentTarget.setPointerCapture(e.pointerId);
     pointersRef.current.set(e.pointerId, e.clientX);
     if (pointersRef.current.size === 2) {
@@ -1059,8 +1055,10 @@ export function CanvasChart({
       return;
     }
 
-    // Plain hover: snap the crosshair to the nearest observation.
-    const px = e.nativeEvent.offsetX;
+    inspectAt(L, e.nativeEvent.offsetX);
+  };
+
+  const inspectAt = (L: NonNullable<typeof layout.current>, px: number) => {
     const span = L.tMax - L.tMin;
     const plotW = L.right - L.left;
     const t =
@@ -1079,6 +1077,11 @@ export function CanvasChart({
   };
 
   const onPointerUp = (e: ReactPointerEvent<HTMLCanvasElement>) => {
+    const drag = dragRef.current;
+    const L = layout.current;
+    if (e.type === 'pointerup' && drag?.pointerId === e.pointerId && !drag.moved && L?.hasData) {
+      inspectAt(L, e.clientX - e.currentTarget.getBoundingClientRect().left);
+    }
     pointersRef.current.delete(e.pointerId);
     if (pinchRef.current && pointersRef.current.size < 2) pinchRef.current = null;
     if (dragRef.current?.pointerId === e.pointerId) dragRef.current = null;
@@ -1129,12 +1132,32 @@ export function CanvasChart({
     e.preventDefault();
     const point = points[Math.max(0, Math.min(points.length - 1, next))];
     if (!point) return;
+    const extent = extentRef.current;
+    const currentView = windowRef.current;
+    if (interactive && extent && currentView) {
+      const { t0, t1 } = currentView;
+      const shift = point.t < t0 ? point.t - t0 : point.t > t1 ? point.t - t1 : 0;
+      if (shift !== 0) {
+        applyViewport(
+          panViewport(currentView, shift, extent.tMin, extent.tMax, minSpanRef.current),
+        );
+      }
+    }
     hoverT.current = point.t;
     drawOverlay(point.t);
     fmt.current.onHover?.(point.t);
+    if (spokenPoint.current) {
+      const date = new Date(point.t).toLocaleString();
+      const y = fmt.current.yFormat;
+      const value =
+        point.o !== undefined && point.h !== undefined && point.l !== undefined
+          ? `Open ${y(point.o)}, high ${y(point.h)}, low ${y(point.l)}, close ${y(point.v)}`
+          : y(point.v);
+      spokenPoint.current.textContent = `${ariaLabel}, ${date}, ${value}`;
+    }
   };
 
-  const gestureHint = interactive ? ' Scroll to zoom, drag to pan, double-click to refit.' : '';
+  const gestureHint = interactive ? ' Use plus or minus to zoom, or zero to refit.' : '';
   return (
     <div
       ref={wrapRef}
@@ -1164,8 +1187,10 @@ export function CanvasChart({
         onPointerDown={onPointerDown}
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerUp}
+        onLostPointerCapture={onPointerUp}
         onDoubleClick={onDoubleClick}
       />
+      <span ref={spokenPoint} role="status" aria-atomic="true" className="sr-only" />
     </div>
   );
 }

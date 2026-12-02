@@ -110,7 +110,8 @@ export function CandlesElement({ pane, setProps }: ElementBodyProps) {
   const chartType: ChartType = CHART_TYPES.some((t) => t.id === rawType)
     ? (rawType as ChartType)
     : 'candles';
-  const indicators = parseIndicators(pane.props['indicators']);
+  const rawIndicators = pane.props['indicators'];
+  const indicators = useMemo(() => parseIndicators(rawIndicators), [rawIndicators]);
   const logScale = pane.props['log'] === true;
   const rawSource = pane.props['source'] === 'chainlink' ? 'chainlink' : 'coingecko';
 
@@ -140,6 +141,7 @@ export function CandlesElement({ pane, setProps }: ElementBodyProps) {
           if (live) setError(err instanceof Error ? err.message : String(err));
         });
     setSet(null);
+    setError(null);
     void load();
     const id = setInterval(() => void load(), REFRESH_GECKO_MS);
     return () => {
@@ -276,7 +278,8 @@ export function CandlesElement({ pane, setProps }: ElementBodyProps) {
   const first = candles[0];
   const lastCandle = candles.at(-1);
   // The readout follows the drawn series, so a Heikin Ashi pane reads HA values.
-  const shownPoint = points.find((p) => p.t === hoverT) ?? points.at(-1);
+  const displayedPoints = series[0]?.points ?? [];
+  const shownPoint = displayedPoints.find((p) => p.t === hoverT) ?? displayedPoints.at(-1);
   const shownCandle =
     shownPoint !== undefined
       ? {
@@ -314,7 +317,7 @@ export function CandlesElement({ pane, setProps }: ElementBodyProps) {
     !error &&
     !clError &&
     (source === 'coingecko'
-      ? settings.coingecko
+      ? settings.coingecko && set === null
       : feedSeries.loading || feedSeries.ticks.length > 0);
 
   const toggleIndicator = (id: IndicatorId) => {
@@ -331,6 +334,73 @@ export function CandlesElement({ pane, setProps }: ElementBodyProps) {
       sig: toPoints(macdTimes, macdSeries.signal),
     };
   }, [macdSeries, macdTimes]);
+
+  const rsiPlot = useMemo<Series[]>(
+    () =>
+      rsiSeries
+        ? [
+            {
+              id: 'rsi',
+              label: 'RSI 14',
+              kind: 'line',
+              color: 'var(--sw-ink)',
+              points: rsiSeries,
+            },
+          ]
+        : [],
+    [rsiSeries],
+  );
+  const rsiGuides = useMemo<Series[]>(
+    () => [
+      {
+        id: 'rsi-70',
+        label: '70',
+        kind: 'line',
+        color: 'var(--sw-faint)',
+        dash: [1, 3],
+        points: guidePoints(times, 70),
+      },
+      {
+        id: 'rsi-30',
+        label: '30',
+        kind: 'line',
+        color: 'var(--sw-faint)',
+        dash: [1, 3],
+        points: guidePoints(times, 30),
+      },
+    ],
+    [times],
+  );
+  const macdPlot = useMemo<Series[]>(
+    () =>
+      macdPanes
+        ? [
+            {
+              id: 'macd-h',
+              label: 'histogram',
+              kind: 'bars',
+              color: 'var(--sw-faint)',
+              points: macdPanes.hist,
+            },
+            {
+              id: 'macd-l',
+              label: 'MACD',
+              kind: 'line',
+              color: 'var(--sw-ink)',
+              points: macdPanes.line,
+            },
+            {
+              id: 'macd-s',
+              label: 'signal',
+              kind: 'line',
+              color: 'var(--sw-muted)',
+              dash: [4, 3],
+              points: macdPanes.sig,
+            },
+          ]
+        : [],
+    [macdPanes],
+  );
 
   return (
     <div className="grid h-full grid-rows-[auto_minmax(100px,1fr)_auto] overflow-hidden text-[11px]">
@@ -447,9 +517,19 @@ export function CandlesElement({ pane, setProps }: ElementBodyProps) {
           >
             log
           </button>
-          <span className="text-faint">scroll to zoom · drag to pan · double-click to refit</span>
+          <button
+            type="button"
+            disabled={!viewport}
+            onClick={() => setViewport(null)}
+            className="min-h-7 rounded-sw-sm border border-edge px-2 text-muted hover:bg-hover disabled:opacity-50"
+          >
+            Fit chart
+          </button>
+          <span className="text-faint">
+            Focus then scroll to zoom · drag to pan · tap to inspect
+          </span>
         </div>
-        <p role="status" aria-live="polite" className="text-muted tabular-nums">
+        <p className="text-muted tabular-nums">
           {shownCandle
             ? `${label} · ${new Date(shownCandle.t).toLocaleString()} · O ${fmtUsd(shownCandle.o)} H ${fmtUsd(shownCandle.h)} L ${fmtUsd(shownCandle.l)} C ${fmtUsd(shownCandle.c)}`
             : error || clError
@@ -458,7 +538,9 @@ export function CandlesElement({ pane, setProps }: ElementBodyProps) {
                 ? source === 'chainlink'
                   ? 'Reading rounds from the feed contract…'
                   : 'Loading candles…'
-                : ''}
+                : source === 'coingecko' && set
+                  ? 'No candles returned for this range.'
+                  : ''}
           {rsiSeries && rsiAt(hoverT) !== null ? ` · RSI ${rsiAt(hoverT)!.toFixed(1)}` : ''}
         </p>
         <p className="text-faint tabular-nums">
@@ -470,6 +552,9 @@ export function CandlesElement({ pane, setProps }: ElementBodyProps) {
           {source === 'coingecko' ? (
             <>
               CoinGecko OHLC (USD)
+              {set?.candles.length
+                ? ` · latest candle ${new Date(set.candles.at(-1)!.t).toLocaleString()}`
+                : ''}
               {set && set.dropped > 0 ? ` · ${set.dropped} inconsistent candles left out` : ''}
               {!settings.coingecko && ' · CoinGecko is turned off below'}
             </>
@@ -527,33 +612,8 @@ export function CandlesElement({ pane, setProps }: ElementBodyProps) {
             {rsiSeries && (
               <CanvasChart
                 ariaLabel={`${label} RSI 14`}
-                series={[
-                  {
-                    id: 'rsi',
-                    label: 'RSI 14',
-                    kind: 'line',
-                    color: 'var(--sw-ink)',
-                    points: rsiSeries,
-                  },
-                ]}
-                overlays={[
-                  {
-                    id: 'rsi-70',
-                    label: '70',
-                    kind: 'line',
-                    color: 'var(--sw-faint)',
-                    dash: [1, 3],
-                    points: guidePoints(times, 70),
-                  },
-                  {
-                    id: 'rsi-30',
-                    label: '30',
-                    kind: 'line',
-                    color: 'var(--sw-faint)',
-                    dash: [1, 3],
-                    points: guidePoints(times, 30),
-                  },
-                ]}
+                series={rsiPlot}
+                overlays={rsiGuides}
                 width={stage.width}
                 height={SUBPANE_HEIGHT}
                 yFormat={(v) => v.toFixed(0)}
@@ -571,30 +631,7 @@ export function CandlesElement({ pane, setProps }: ElementBodyProps) {
             {macdPanes && (
               <CanvasChart
                 ariaLabel={`${label} MACD`}
-                series={[
-                  {
-                    id: 'macd-h',
-                    label: 'histogram',
-                    kind: 'bars',
-                    color: 'var(--sw-faint)',
-                    points: macdPanes.hist,
-                  },
-                  {
-                    id: 'macd-l',
-                    label: 'MACD',
-                    kind: 'line',
-                    color: 'var(--sw-ink)',
-                    points: macdPanes.line,
-                  },
-                  {
-                    id: 'macd-s',
-                    label: 'signal',
-                    kind: 'line',
-                    color: 'var(--sw-muted)',
-                    dash: [4, 3],
-                    points: macdPanes.sig,
-                  },
-                ]}
+                series={macdPlot}
                 width={stage.width}
                 height={SUBPANE_HEIGHT}
                 yFormat={(v) => v.toPrecision(3)}

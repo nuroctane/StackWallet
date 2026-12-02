@@ -10,7 +10,15 @@ export type CostMethod = 'fifo' | 'lifo' | 'hifo' | 'acb';
 export type Fiat = 'usd' | 'eur' | 'gbp' | 'chf' | 'cad' | 'aud' | 'czk';
 export type Term = 'short' | 'long' | 'exempt' | 'taxable' | 'discount';
 
-export const FIATS: readonly Fiat[] = ['usd', 'eur', 'gbp', 'chf', 'cad', 'aud', 'czk'];
+export const FIATS = [
+  'usd',
+  'eur',
+  'gbp',
+  'chf',
+  'cad',
+  'aud',
+  'czk',
+] as const satisfies readonly Fiat[];
 
 export const FIAT_SYMBOL: Readonly<Record<Fiat, string>> = {
   usd: '$',
@@ -81,7 +89,7 @@ export const JURISDICTIONS: readonly Jurisdiction[] = [
     notes: [
       'Long-term means held more than one year. Per-wallet cost basis matches the IRS rule in force since 1 January 2025.',
       'Broker Forms 1099-DA report gross proceeds; basis for coins that moved through self-custody is often missing there. This report shows the basis this device can prove from on-chain history.',
-      'Specific identification needs a standing order made before each sale; FIFO is the default when none exists.',
+      'FIFO is the default without adequate specific identification. A matching method selected in this report does not establish that you identified lots on time.',
     ],
   },
   {
@@ -227,6 +235,24 @@ export function taxYearOf(j: Jurisdiction, ms: number): number {
   const y = d.getUTCFullYear();
   const start = Date.UTC(y, j.yearStart.month - 1, j.yearStart.day);
   return ms >= start ? y : y - 1;
+}
+
+/** Include the selected year, four recent years, and any older years present in scope. */
+export function taxYearChoices(
+  j: Jurisdiction,
+  timestamps: Iterable<number | null | undefined>,
+  selected: number,
+  now: number,
+): number[] {
+  const current = taxYearOf(j, now);
+  let earliest = current - 3;
+  for (const timestamp of timestamps) {
+    if (timestamp == null || !Number.isFinite(timestamp) || timestamp > now) continue;
+    earliest = Math.min(earliest, taxYearOf(j, timestamp));
+  }
+  const newest = Math.max(selected, current);
+  const oldest = Math.max(2009, Math.min(earliest, selected));
+  return Array.from({ length: newest - oldest + 1 }, (_, index) => newest - index);
 }
 
 /** [start, end) of a tax year in UTC ms. */

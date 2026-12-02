@@ -568,26 +568,32 @@ holdings from public chain history, on the device, for any set of wallets.
   history that stops early is a blocking issue, never a silent gap.
 - **Reconciliation**: after a complete read, the live balances are compared with the replayed
   history per asset; any difference is flagged, since something moved that no stream decodes.
+  The same address on the same chain is read and counted once within a report, even if several
+  directory wallets contain it. A signing wallet takes precedence over a watch-only copy.
 - **Engine**: bigint micro-units throughout; unknown values are `null`, never zero. Prices
   convert exactly from their decimal form, so sub-nano token prices and one-wei amounts value
   correctly (rounded half up to the micro-unit). Within a trade, priced legs take their market
-  value and unpriced legs share only the remainder, so spam received alongside a swap never
-  takes its basis; a partly priced trade uses the priced side as a floor and says so. Lots are
+  value and unpriced legs share only the remainder. A trade needs a fully priced side or an
+  entered total; otherwise its proceeds and acquisition cost remain unknown. Lots are
   pooled per wallet (the US rule since 2025) or across wallets; FIFO, LIFO, HIFO or average
   cost per jurisdiction profile (US, DE, AT, PT, CZ, CH, UK, CA, AU, FR, generic). Moves between
   in-scope wallets are matched and not taxable. Network fees are either a disposal of the fee
   coin or removed without gain.
 - **Review**: the chain shows movement, not intent. Each event can be labelled (income kinds,
-  gifts, own-account transfers with paid value, spam) with a value override and note. Decisions
-  are stored locally and can be saved and loaded as a file keyed by transaction, with no
-  addresses or keys.
+  gifts, own-account transfers with paid value, spam) with a value override and note. Saved
+  amounts carry their entered currency and only apply to a report in that currency. Users can
+  re-enter older amounts whose currency was never recorded. Decisions are stored locally and can
+  be saved and loaded as a file keyed by transaction, with no addresses or keys.
+  The year picker uses all available in-scope history, including records outside the selected year.
 - **Prices**: daily closes from CoinGecko's public API (the last 365 days). Only native coins,
   known tokens and tokens the user tracks are priced; older events need a value entered in
   review. Lots without a proven basis are reported apart from the term totals.
 - **Exports**: all from one report: an XLSX workbook (dependency-free writer, reproducible
   bytes), a JSON report with exact amounts and a SHA-256 digest, and CSVs (ledger, Form 8949
   style disposals, income, holdings, CoinTracker, Blockpit and Koinly templates) with a comma
-  or semicolon delimiter. Every export lists open issues and states that it is not tax advice.
+  or semicolon delimiter. The workbook and JSON carry the issue list and report status. CSV
+  templates keep their column layout and carry the draft status in the filename when issues block
+  the report.
 
 ## 12. UI surfaces
 

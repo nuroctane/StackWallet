@@ -493,6 +493,7 @@ export async function exportJson(ctx: ExportContext): Promise<string> {
     format: 'stackwallet.tax-report',
     version: 1,
     generatedAt: iso(ctx.generatedAtMs),
+    draft: report.issues.some((issue) => issue.severity === 'blocker'),
     disclaimer: DISCLAIMER,
     jurisdiction: { id: j.id, name: j.name, notes: j.notes },
     settings: { ...report.settings, methodLabel: METHOD_LABEL[report.settings.method] },
@@ -504,6 +505,12 @@ export async function exportJson(ctx: ExportContext): Promise<string> {
     scope: { label: ctx.scopeLabel, wallets: ctx.wallets },
     accounts: ctx.accounts,
     readiness: report.readiness,
+    outsidePeriodReview: report.outsidePeriodReview.map((event) => ({
+      eventId: event.id,
+      chainId: event.chainId,
+      hash: event.hash,
+      at: event.timestampMs === null ? null : iso(event.timestampMs),
+    })),
     summary: {
       fiat: report.summary.fiat,
       proceeds: decimalMoney(report.summary.proceeds),
@@ -637,6 +644,12 @@ export function exportXlsx(ctx: ExportContext): Uint8Array {
     ['Transactions in period', s.events],
     ['  reviewed', s.reviewed],
     [],
+    [
+      'Report status',
+      report.issues.some((issue) => issue.severity === 'blocker')
+        ? 'Draft · blocking issues'
+        : 'No blocking issues',
+    ],
     ['Readiness', pct(report.readiness.score)],
     ['  history complete', pct(report.readiness.history)],
     ['  reviewed', pct(report.readiness.reviewed)],
@@ -744,5 +757,6 @@ export function exportFileName(
   ext: 'csv' | 'json' | 'xlsx',
 ): string {
   const label = report.period.label.replace('/', '-');
-  return `stackwallet-tax-${label}-${report.settings.jurisdiction}-${kind}.${ext}`;
+  const draft = report.issues.some((issue) => issue.severity === 'blocker') ? 'draft-' : '';
+  return `stackwallet-tax-${label}-${report.settings.jurisdiction}-${draft}${kind}.${ext}`;
 }

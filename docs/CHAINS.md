@@ -78,6 +78,9 @@ Current state (`packages/chains/src/rpc.ts`):
   Editing a list keeps the health history of the urls that stay.
 - `withFailover` tries endpoints in rank order until one succeeds; only thrown errors count
   against an endpoint. Every body is read under the request timeout and capped at 1 MiB.
+- A JSON-RPC reply must echo its request ID and include exactly one of `result` and `error`.
+  Batch replies must supply one entry per request. Shared RPC error messages identify the
+  endpoint by origin and redact exact echoes of the configured URL.
 - `withCrossCheck` asks two endpoints run by different operators (registrable domain, so
   `eth.drpc.org` and `lb.drpc.org` count as one witness) in parallel and returns
   `{ value, provenance }`. The native balance in every family's `getBalances` goes through it
