@@ -23,4 +23,19 @@ describe('dependency security pins', () => {
     expect(lockfile).not.toMatch(/^ {2}zod@4\.6\.5:/m);
     expect(lockfile).not.toMatch(/zod: 4\.6\.5/);
   });
+
+  /**
+   * GHSA-37g9-w4hg-h9qr (unbounded automatic pong buffering): patched in
+   * ws 8.23.0 for the 8.x line and backported to ws 7.5.14 for the 7.x line.
+   * The tree resolves ws through the solana websocket channel (8.x),
+   * walletconnect (7.x) and miniflare, so both lines are pinned by override.
+   */
+  it('resolves every ws line to a patched version (GHSA-37g9-w4hg-h9qr)', () => {
+    expect(lockfile).toMatch(/^ {2}ws@7\.5\.14:/m);
+    expect(lockfile).toMatch(/^ {2}ws@8\.23\.0:/m);
+    expect(lockfile).not.toMatch(/^ {2}ws@7\.5\.(?:[0-9]|1[0-3]):/m);
+    expect(lockfile).not.toMatch(/^ {2}ws@8\.(?:[0-9]|1[0-9]|2[0-2])\.\d+:/m);
+    expect(lockfile).not.toMatch(/ws: 7\.5\.13/);
+    expect(lockfile).not.toMatch(/ws: 8\.(?:21|22)\.\d+/);
+  });
 });
